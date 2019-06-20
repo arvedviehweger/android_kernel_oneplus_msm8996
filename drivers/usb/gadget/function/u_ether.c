@@ -1583,11 +1583,12 @@ EXPORT_SYMBOL_GPL(gether_get_qmult);
 
 int gether_get_ifname(struct net_device *net, char *name, int len)
 {
+	int ret;
 
 	rtnl_lock();
-	strlcpy(name, netdev_name(net), len);
+	ret = scnprintf(name, len, "%s", netdev_name(net));
 	rtnl_unlock();
-	return strlen(name);
+	return ret;
 }
 EXPORT_SYMBOL_GPL(gether_get_ifname);
 
