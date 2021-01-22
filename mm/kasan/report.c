@@ -27,6 +27,7 @@
 #include <linux/types.h>
 #include <linux/kasan.h>
 #include <linux/module.h>
+#include <trace/events/error_report.h>
 
 #include <asm/sections.h>
 
@@ -171,8 +172,9 @@ static void kasan_start_report(unsigned long *flags)
 	pr_err("==================================================================\n");
 }
 
-static void kasan_end_report(unsigned long *flags)
+static void kasan_end_report(unsigned long *flags, unsigned long addr)
 {
+	trace_error_report_end(ERROR_DETECTOR_KASAN, addr);
 	pr_err("==================================================================\n");
 	add_taint(TAINT_BAD_PAGE, LOCKDEP_NOW_UNRELIABLE);
 	spin_unlock_irqrestore(&report_lock, *flags);
@@ -335,7 +337,7 @@ void kasan_report_invalid_free(void *object, unsigned long ip)
 	print_address_description(object);
 	pr_err("\n");
 	print_shadow_for_address(object);
-	kasan_end_report(&flags);
+	kasan_end_report(&flags, (unsigned long)object);
 }
 
 static void kasan_report_error(struct kasan_access_info *info)
@@ -355,7 +357,7 @@ static void kasan_report_error(struct kasan_access_info *info)
 		print_shadow_for_address(info->first_bad_addr);
 	}
 
-	kasan_end_report(&flags);
+	kasan_end_report(&flags, info->access_addr);
 }
 
 static unsigned long kasan_flags;
