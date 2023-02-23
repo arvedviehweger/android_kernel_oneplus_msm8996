@@ -2283,8 +2283,9 @@ void incfs_kill_sb(struct super_block *sb)
 	struct mount_info *mi = sb->s_fs_info;
 
 	pr_debug("incfs: unmount\n");
-	incfs_free_mount_info(mi);
+	/* Evict inodes while the mount information is still available. */
 	generic_shutdown_super(sb);
+	incfs_free_mount_info(mi);
 }
 
 static int show_options(struct seq_file *m, struct dentry *root)
