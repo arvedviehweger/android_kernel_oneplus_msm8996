@@ -192,6 +192,7 @@ static int32_t msm_ois_write_settings(struct msm_ois_ctrl_t *o_ctrl,
 			switch (settings[i].data_type) {
 			case MSM_CAMERA_I2C_BYTE_DATA:
 			case MSM_CAMERA_I2C_WORD_DATA:
+				o_ctrl->i2c_client.addr_type = settings[i].addr_type;
 				rc = o_ctrl->i2c_client.i2c_func_tbl->i2c_write(
 					&o_ctrl->i2c_client,
 					settings[i].reg_addr,
@@ -225,6 +226,16 @@ static int32_t msm_ois_write_settings(struct msm_ois_ctrl_t *o_ctrl,
 					reg_setting->reg_data_size);
 				kfree(reg_setting);
 				reg_setting = NULL;
+				if (rc < 0)
+					return rc;
+				break;
+			case MSM_CAMERA_I2C_SEQ_DATA:
+				o_ctrl->i2c_client.addr_type = settings[i].addr_type;
+				rc = o_ctrl->i2c_client.i2c_func_tbl->
+					i2c_write_seq(&o_ctrl->i2c_client,
+					settings[i].reg_addr,
+					settings[i].reg_data_seq,
+					settings[i].reg_data_seq_size);
 				if (rc < 0)
 					return rc;
 				break;
@@ -415,6 +426,9 @@ static int32_t msm_ois_control(struct msm_ois_ctrl_t *o_ctrl,
 {
 	struct reg_settings_ois_t *settings = NULL;
 	int32_t rc = 0, i = 0;
+	uint16_t value_before = 0;
+	uint16_t value_after = 0;
+	uint32_t retry = 5;
 	struct msm_camera_cci_client *cci_client = NULL;
 
 	CDBG("Enter\n");
@@ -454,6 +468,38 @@ static int32_t msm_ois_control(struct msm_ois_ctrl_t *o_ctrl,
 			return -EFAULT;
 		}
 
+		/*
+		 * OnePlus 3: the Rohm BU63165 (qcom,ois@0) sometimes misses its
+		 * init sequence; verify register 0x8200 and retry. Matching the
+		 * node name keeps this independent of the 4.14 device naming.
+		 */
+		if (set_info->ois_params.setting_size > 50 &&
+		    strstr(dev_name(&o_ctrl->pdev->dev), "qcom,ois@0")) {
+			while (true) {
+				value_after = value_before = 0;
+				o_ctrl->i2c_client.i2c_func_tbl->i2c_read (&o_ctrl->i2c_client, 0x8200, &value_before, MSM_CAMERA_I2C_WORD_DATA);
+
+				rc = msm_ois_write_settings(o_ctrl,
+					set_info->ois_params.setting_size,
+					settings);
+
+				o_ctrl->i2c_client.i2c_func_tbl->i2c_read (&o_ctrl->i2c_client, 0x8200, &value_after, MSM_CAMERA_I2C_WORD_DATA);
+
+				//if (value_after != value_before || !retry)
+				pr_info ("ois init [0x8200]=0x%x/0x%x retry=%d\n", value_before, value_after, retry);
+
+				if ((value_before==0x735 && (value_after==0xa75 || value_after==0xe75)) || !retry)
+					break;
+
+				pr_err ("ois init fail. [0x8200]=0x%x/0x%x retry=%d\n", value_before, value_after, retry);
+
+				retry--;
+
+				msm_ois_power_down(o_ctrl);
+				msleep(100);
+				msm_ois_power_up(o_ctrl);
+			}
+		}else
 		rc = msm_ois_write_settings(o_ctrl,
 			set_info->ois_params.setting_size,
 			settings);

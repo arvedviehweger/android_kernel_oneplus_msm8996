@@ -33,6 +33,21 @@
 #include "include/msm_csid_3_5_1_hwreg.h"
 #include "cam_hw_ops.h"
 
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+/*
+ * The OnePlus 3 camera blobs predate the secure camera fields
+ * (is_secure, topology, is_streamon) at the end of the CSID params and
+ * pass the shorter struct. Copy only that part; the rest stays 0.
+ */
+#define MSM_CSID_PARAMS_USER_SIZE \
+	offsetof(struct msm_camera_csid_params, is_secure)
+#define MSM_CSID_PARAMS32_USER_SIZE \
+	offsetof(struct msm_camera_csid_params32, is_secure)
+#else
+#define MSM_CSID_PARAMS_USER_SIZE sizeof(struct msm_camera_csid_params)
+#define MSM_CSID_PARAMS32_USER_SIZE sizeof(struct msm_camera_csid_params32)
+#endif
+
 #define V4L2_IDENT_CSID                            50002
 #define CSID_VERSION_V20                      0x02000011
 #define CSID_VERSION_V22                      0x02001000
@@ -920,9 +935,10 @@ static int32_t msm_csid_cmd(struct csid_device *csid_dev, void *arg)
 		struct msm_camera_csid_vc_cfg *vc_cfg = NULL;
 		int i = 0;
 
+		memset(&csid_params, 0, sizeof(csid_params));
 		if (copy_from_user(&csid_params,
 			(void __user *)cdata->cfg.csid_params,
-			sizeof(struct msm_camera_csid_params))) {
+			MSM_CSID_PARAMS_USER_SIZE)) {
 			pr_err("%s: %d failed\n", __func__, __LINE__);
 			rc = -EFAULT;
 			break;
@@ -1097,9 +1113,10 @@ static int32_t msm_csid_cmd32(struct csid_device *csid_dev, void *arg)
 		struct msm_camera_csid_params32 csid_params32;
 		struct msm_camera_csid_vc_cfg vc_cfg32;
 
+		memset(&csid_params32, 0, sizeof(csid_params32));
 		if (copy_from_user(&csid_params32,
 			(void __user *)compat_ptr(arg32->cfg.csid_params),
-			sizeof(struct msm_camera_csid_params32))) {
+			MSM_CSID_PARAMS32_USER_SIZE)) {
 			pr_err("%s: %d failed\n", __func__, __LINE__);
 			rc = -EFAULT;
 			break;

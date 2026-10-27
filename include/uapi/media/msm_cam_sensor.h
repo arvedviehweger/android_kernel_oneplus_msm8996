@@ -90,8 +90,12 @@ enum sensor_sub_module_t {
 	SUB_MODULE_EXT,
 	SUB_MODULE_IR_LED,
 	SUB_MODULE_IR_CUT,
-	SUB_MODULE_LASER_LED,
+	/*
+	 * OnePlus 3: the camera blobs size msm_sensor_info_t with
+	 * SUB_MODULE_MAX = 14, so LASER_LED stays outside the arrays as on 4.4.
+	 */
 	SUB_MODULE_MAX,
+	SUB_MODULE_LASER_LED,
 };
 
 enum {
@@ -406,6 +410,9 @@ struct reg_settings_ois_t {
 	enum msm_camera_i2c_data_type data_type;
 	enum msm_ois_i2c_operation i2c_operation;
 	uint32_t delay;
+#define OIS_REG_DATA_SEQ_MAX 128
+    unsigned char reg_data_seq[OIS_REG_DATA_SEQ_MAX];
+    uint32_t reg_data_seq_size;
 };
 
 struct msm_ois_params_t {
