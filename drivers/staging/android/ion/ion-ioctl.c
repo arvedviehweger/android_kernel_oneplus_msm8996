@@ -20,6 +20,7 @@
 
 #include "ion.h"
 #include "ion_system_secure_heap.h"
+#include "ion_legacy.h"
 
 union ion_ioctl_arg {
 	struct ion_allocation_data allocation;
@@ -58,6 +59,14 @@ long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	int ret = 0;
 	unsigned int dir;
 	union ion_ioctl_arg data;
+
+#ifdef CONFIG_ION_LEGACY_ABI
+	/* handle-based ioctls of old userspace, see ion_legacy.c */
+	ret = ion_legacy_ioctl(filp, cmd, arg);
+	if (ret != -ENOIOCTLCMD)
+		return ret;
+	ret = 0;
+#endif
 
 	dir = ion_ioctl_dir(cmd);
 

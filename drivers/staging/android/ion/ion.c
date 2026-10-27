@@ -45,6 +45,7 @@
 #include <soc/qcom/secure_buffer.h>
 
 #include "ion.h"
+#include "ion_legacy.h"
 #include "ion_secure_util.h"
 
 static struct ion_device *internal_dev;
@@ -1041,6 +1042,11 @@ static const struct dma_buf_ops dma_buf_ops = {
 	.get_flags = ion_dma_buf_get_flags,
 };
 
+bool ion_dma_buf_is_ion(const struct dma_buf *dmabuf)
+{
+	return dmabuf->ops == &dma_buf_ops;
+}
+
 struct dma_buf *ion_alloc_dmabuf(size_t len, unsigned int heap_id_mask,
 				 unsigned int flags)
 {
@@ -1202,6 +1208,11 @@ out:
 
 static const struct file_operations ion_fops = {
 	.owner          = THIS_MODULE,
+#ifdef CONFIG_ION_LEGACY_ABI
+	/* per-open handle table for the legacy ABI */
+	.open		= ion_legacy_open,
+	.release	= ion_legacy_release,
+#endif
 	.unlocked_ioctl = ion_ioctl,
 #ifdef CONFIG_COMPAT
 	.compat_ioctl	= ion_ioctl,

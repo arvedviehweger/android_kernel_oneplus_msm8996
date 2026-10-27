@@ -44,6 +44,20 @@ config ION_CMA_HEAP
 	  by the Contiguous Memory Allocator (CMA). If your system has these
 	  regions, you should say Y here.
 
+config ION_LEGACY_ABI
+	bool "Legacy (handle based) ION userspace ABI"
+	depends on ION
+	select ION_FORCE_DMA_SYNC
+	help
+	  Also accept the ION ioctls from before Linux 4.12 (ALLOC returning
+	  a handle, FREE, MAP, SHARE, IMPORT, SYNC and the msm cache
+	  maintenance through CUSTOM), including their 32-bit variants. Old
+	  vendor blobs use them directly. FREE on handle 0 still fails with
+	  -ENOTTY, so libion keeps using the new ABI.
+
+	  The legacy cache maintenance does not depend on a device mapping,
+	  so this selects ION_FORCE_DMA_SYNC.
+
 config ION_FORCE_DMA_SYNC
 	bool "Force ION to always DMA sync buffer memory"
 	depends on ION

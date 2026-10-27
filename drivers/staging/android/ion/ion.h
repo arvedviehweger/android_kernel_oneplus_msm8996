@@ -301,6 +301,12 @@ int ion_heap_pages_zero(struct page *page, size_t size, pgprot_t pgprot);
 
 int ion_alloc_fd(size_t len, unsigned int heap_id_mask, unsigned int flags);
 
+struct dma_buf *ion_alloc_dmabuf(size_t len, unsigned int heap_id_mask,
+				 unsigned int flags);
+
+/* true if @dmabuf was exported by ION */
+bool ion_dma_buf_is_ion(const struct dma_buf *dmabuf);
+
 /**
  * ion_heap_init_shrinker
  * @heap:		the heap
