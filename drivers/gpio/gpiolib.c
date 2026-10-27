@@ -1,4 +1,7 @@
 #include <linux/bitmap.h>
+#ifdef CONFIG_ONEPLUS_FASTCHG
+#include <linux/power/oem_external_fg.h>
+#endif
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
@@ -2479,6 +2482,12 @@ static int _gpiod_get_raw_value(const struct gpio_desc *desc)
 
 	chip = desc->gdev->chip;
 	offset = gpio_chip_hwgpio(desc);
+#ifdef CONFIG_ONEPLUS_FASTCHG
+	/* the Dash adapter update bit-bangs these lines, keep it fast */
+	if (chip->get_dash &&
+	    dash_adapter_update_is_rx_gpio(desc_to_gpio(desc)))
+		return !!chip->get_dash(chip, offset);
+#endif
 	value = chip->get ? chip->get(chip, offset) : -EIO;
 	value = value < 0 ? value : !!value;
 	trace_gpio_value(desc_to_gpio(desc), 1, value);
@@ -2588,6 +2597,13 @@ static void _gpiod_set_raw_value(struct gpio_desc *desc, bool value)
 	struct gpio_chip	*chip;
 
 	chip = desc->gdev->chip;
+#ifdef CONFIG_ONEPLUS_FASTCHG
+	if (chip->set_dash &&
+	    dash_adapter_update_is_tx_gpio(desc_to_gpio(desc))) {
+		chip->set_dash(chip, gpio_chip_hwgpio(desc), value);
+		return;
+	}
+#endif
 	trace_gpio_value(desc_to_gpio(desc), 0, value);
 	if (test_bit(FLAG_OPEN_DRAIN, &desc->flags))
 		_gpio_set_open_drain_value(desc, value);

@@ -129,6 +129,13 @@ struct gpio_chip {
 						unsigned offset);
 	void			(*set)(struct gpio_chip *chip,
 						unsigned offset, int value);
+#ifdef CONFIG_ONEPLUS_FASTCHG
+	/* unlocked, unlogged accessors for the Dash adapter update */
+	int			(*get_dash)(struct gpio_chip *chip,
+						unsigned offset);
+	void			(*set_dash)(struct gpio_chip *chip,
+						unsigned offset, int value);
+#endif
 	void			(*set_multiple)(struct gpio_chip *chip,
 						unsigned long *mask,
 						unsigned long *bits);

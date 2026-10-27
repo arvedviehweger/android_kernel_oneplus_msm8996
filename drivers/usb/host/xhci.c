@@ -2856,6 +2856,12 @@ static int xhci_check_bandwidth(struct usb_hcd *hcd, struct usb_device *udev)
 		}
 	}
 
+	/* OnePlus: OTG does not work if the controller is still quiescing */
+	if (hcd->state == HC_STATE_QUIESCING) {
+		xhci_warn(xhci, "hcd->state:%d\n", hcd->state);
+		goto command_cleanup;
+	}
+
 	ret = xhci_configure_endpoint(xhci, udev, command,
 			false, false);
 	if (ret)

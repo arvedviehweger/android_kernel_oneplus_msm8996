@@ -556,6 +556,42 @@ static void msm_gpio_set(struct gpio_chip *chip, unsigned offset, int value)
 	raw_spin_unlock_irqrestore(&pctrl->lock, flags);
 }
 
+#ifdef CONFIG_ONEPLUS_FASTCHG
+/* Unlocked and unlogged, for the Dash adapter update bit-banging */
+static int msm_gpio_get_dash(struct gpio_chip *chip, unsigned offset)
+{
+	const struct msm_pingroup *g;
+	struct msm_pinctrl *pctrl = gpiochip_get_data(chip);
+	void __iomem *base;
+	u32 val;
+
+	g = &pctrl->soc->groups[offset];
+	base = reassign_pctrl_reg(pctrl->soc, offset);
+
+	val = readl_relaxed_no_log(base + g->io_reg);
+	return !!(val & BIT(g->in_bit));
+}
+
+static void msm_gpio_set_dash(struct gpio_chip *chip, unsigned offset,
+			      int value)
+{
+	const struct msm_pingroup *g;
+	struct msm_pinctrl *pctrl = gpiochip_get_data(chip);
+	void __iomem *base;
+	u32 val;
+
+	g = &pctrl->soc->groups[offset];
+	base = reassign_pctrl_reg(pctrl->soc, offset);
+
+	/* as on 4.4: write only the output bit, all other bits cleared */
+	if (value)
+		val = BIT(g->out_bit);
+	else
+		val = ~BIT(g->out_bit);
+	writel_relaxed_no_log(val, base + g->io_reg);
+}
+#endif
+
 #ifdef CONFIG_DEBUG_FS
 #include <linux/seq_file.h>
 
@@ -621,6 +657,10 @@ static const struct gpio_chip msm_gpio_template = {
 	.get_direction    = msm_gpio_get_direction,
 	.get              = msm_gpio_get,
 	.set              = msm_gpio_set,
+#ifdef CONFIG_ONEPLUS_FASTCHG
+	.get_dash         = msm_gpio_get_dash,
+	.set_dash         = msm_gpio_set_dash,
+#endif
 	.request          = gpiochip_generic_request,
 	.free             = gpiochip_generic_free,
 	.dbg_show         = msm_gpio_dbg_show,

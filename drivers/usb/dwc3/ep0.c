@@ -31,6 +31,10 @@
 #include <linux/usb/gadget.h>
 #include <linux/usb/composite.h>
 
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+#include <linux/power/oem_external_fg.h>
+#endif
+
 #include "core.h"
 #include "debug.h"
 #include "gadget.h"
@@ -894,6 +898,20 @@ static int dwc3_ep0_set_isoch_delay(struct dwc3 *dwc, struct usb_ctrlrequest *ct
 	return 0;
 }
 
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+/* The OnePlus charger waits for the enumeration to tell SDP from DCP */
+static struct notify_usb_enumeration_status *usb_enumeration_status;
+
+void regsister_notify_usb_enumeration_status(
+		struct notify_usb_enumeration_status *status)
+{
+	if (usb_enumeration_status)
+		pr_err("%s: called more than once\n", __func__);
+	usb_enumeration_status = status;
+}
+EXPORT_SYMBOL(regsister_notify_usb_enumeration_status);
+#endif
+
 static int dwc3_ep0_std_request(struct dwc3 *dwc, struct usb_ctrlrequest *ctrl)
 {
 	int ret;
@@ -909,6 +927,11 @@ static int dwc3_ep0_std_request(struct dwc3 *dwc, struct usb_ctrlrequest *ctrl)
 		ret = dwc3_ep0_handle_feature(dwc, ctrl, 1);
 		break;
 	case USB_REQ_SET_ADDRESS:
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+		if (usb_enumeration_status &&
+		    usb_enumeration_status->notify_usb_enumeration)
+			usb_enumeration_status->notify_usb_enumeration(true);
+#endif
 		ret = dwc3_ep0_set_address(dwc, ctrl);
 		break;
 	case USB_REQ_SET_CONFIGURATION:

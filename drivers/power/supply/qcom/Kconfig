@@ -172,7 +172,7 @@ config FG_BQ27541
 	  which is read by the Dash charging MCU.
 
 config ONEPLUS_FASTCHG
-	tristate "OnePlus Dash charging"
+	bool "OnePlus Dash charging"
 	depends on I2C
 	help
 	  Say Y here to enable the OnePlus Dash charging driver. It talks to
