@@ -19,6 +19,8 @@
 #define OP_EARLY_EVENT_BLANK		MSM_DRM_EARLY_EVENT_BLANK
 #define OP_BLANK_UNBLANK		MSM_DRM_BLANK_UNBLANK
 #define OP_BLANK_POWERDOWN		MSM_DRM_BLANK_POWERDOWN
+/* SDE has no "normal" blank (screen off, panel on) state */
+#define OP_BLANK_NORMAL			(-1)
 
 static inline int op_blank_register_client(struct notifier_block *nb)
 {
@@ -48,6 +50,7 @@ static inline int *op_blank_data(void *data)
 #define OP_EARLY_EVENT_BLANK		FB_EARLY_EVENT_BLANK
 #define OP_BLANK_UNBLANK		FB_BLANK_UNBLANK
 #define OP_BLANK_POWERDOWN		FB_BLANK_POWERDOWN
+#define OP_BLANK_NORMAL			FB_BLANK_NORMAL
 
 static inline int op_blank_register_client(struct notifier_block *nb)
 {

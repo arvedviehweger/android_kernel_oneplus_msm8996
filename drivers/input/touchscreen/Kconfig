@@ -1346,4 +1346,18 @@ source "drivers/input/touchscreen/synaptics_tcm/Kconfig"
 source "drivers/input/touchscreen/siw/Kconfig"
 source "drivers/input/touchscreen/nt36672a/Kconfig"
 
+config TOUCHSCREEN_SYNAPTICS_S1302_I2C_RMI
+	tristate "Synaptics S1302 I2C capacitive keys"
+	depends on I2C
+	help
+	  Say Y here to enable the Synaptics S1302 capacitive keys of the
+	  OnePlus 3 and 3T.
+
+config TOUCHSCREEN_SYNAPTICS_S3320_I2C_RMI
+	tristate "Synaptics S3320 I2C touchscreen"
+	depends on I2C
+	help
+	  Say Y here to enable the Synaptics S3320 touchscreen of the
+	  OnePlus 3 and 3T.
+
 endif
