@@ -904,6 +904,19 @@ config INPUT_DRV260X_HAPTICS
 	  To compile this driver as a module, choose M here: the
 	  module will be called drv260x-haptics.
 
+config TRI_STATE_KEY
+	tristate "OnePlus tri-state key (alert slider)"
+	help
+	  Say Y here to enable the three position alert slider of the
+	  OnePlus 3 and 3T.
+
+config FINGERPRINT_FPC1022
+	tristate "FPC1022 fingerprint sensor (TEE)"
+	depends on SPI_MASTER
+	help
+	  Say Y here to enable the FPC1022 fingerprint sensor of the
+	  OnePlus 3 and 3T. The sensor itself is driven from the TEE.
+
 config INPUT_DRV2665_HAPTICS
 	tristate "TI DRV2665 haptics support"
 	depends on INPUT && I2C
