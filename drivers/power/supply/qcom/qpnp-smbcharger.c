@@ -43,12 +43,11 @@
 #include <linux/pmic-voter.h>
 #include <linux/iio/consumer.h>
 #include <linux/qpnp/qpnp-revid.h>
-
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define WAIT_TO_READ_DPDM_AT_PROBE_MS	50
-#include "qpnp-smbcharger_extension_param.h"
-#include "qpnp-smbcharger_extension_usb.h"
-#endif
+#include <linux/power/oem_external_fg.h>
+#include <linux/type-c_notifier.h>
+#include <linux/wakelock.h>
+#include <linux/proc_fs.h>
+#include <linux/op_blank_notify.h>
 
 /* Mask/Bit helpers */
 #define _SMB_MASK(BITS, POS) \
@@ -56,6 +55,38 @@
 #define SMB_MASK(LEFT_BIT_POS, RIGHT_BIT_POS) \
 		_SMB_MASK((LEFT_BIT_POS) - (RIGHT_BIT_POS) + 1, \
 				(RIGHT_BIT_POS))
+
+#define SOC_INVALID                   0x7E
+#define SOC_DATA_REG_0                0x88D
+#define HEARTBEAT_INTERVAL_MS         6000
+#define NON_STANDARD_CHARGER_CHECK_MS 30000
+#define BATT_REMOVE_TEMP              -400
+#define BATT_TEMP_HYST                20
+#define TEMP_REGION_MAX               9
+#define CHG_SOFT_OVP_MV               5800
+#define CHG_SOFT_UVP_MV               4300
+#define CHG_VOLTAGE_NORMAL            5000
+#define BATT_SOFT_OVP_MV              4500
+#define DWC3_HVDCP_CHG_MAX            1800
+#define CHG_TIMEOUT_COUNT             10 * 10 * 60 /* 10hr */
+
+static int charger_type;
+static int fake_chgvol = 0;
+static int fake_temp = 300;
+static int fake_authentic = 0;
+static bool use_fake_temp = false;
+static bool use_fake_chgvol = false;
+static bool use_fake_authentic = false;
+
+enum chg_battery_status_type {
+	BATT_STATUS_GOOD,
+	BATT_STATUS_BAD_TEMP, /* cold or hot */
+	BATT_STATUS_BAD,
+	BATT_STATUS_REMOVED, /* on v2.2 only */
+	BATT_STATUS_INVALID_v1 = BATT_STATUS_REMOVED,
+	BATT_STATUS_INVALID
+};
+
 /* Config registers */
 struct smbchg_regulator {
 	struct regulator_desc	rdesc;
@@ -116,9 +147,6 @@ struct smbchg_chip {
 	u16				otg_base;
 	u16				misc_base;
 
-#ifdef CONFIG_MACH_SONY_BLANC
-	int				fake_battery_status;
-#endif
 	int				fake_battery_soc;
 	u8				revision[4];
 
@@ -158,12 +186,14 @@ struct smbchg_chip {
 	bool				skip_usb_suspend_for_fake_battery;
 	bool				hvdcp_not_supported;
 	bool				otg_pinctrl;
+	bool				cfg_override_usb_current;
 	u8				original_usbin_allowance;
 	struct parallel_usb_cfg		parallel;
 	struct delayed_work		parallel_en_work;
 	struct dentry			*debug_root;
 	struct smbchg_version_tables	tables;
 
+	struct mutex			sw_dash_lock;
 	/* flash current prediction */
 	int				rpara_uohm;
 	int				rslow_uohm;
@@ -180,6 +210,13 @@ struct smbchg_chip {
 	bool				dc_present;
 	bool				usb_present;
 	bool				batt_present;
+	bool				hvdcp_present;
+	bool				dash_present;
+	bool				usb_enum_status;
+	bool				non_std_chg_present;
+	bool				redect_charger_type_done;
+	bool				boot_usb_present;
+	bool				re_trigr_dash_done;
 	int				otg_retries;
 	ktime_t				otg_enable_time;
 	bool				aicl_deglitch_short;
@@ -198,7 +235,6 @@ struct smbchg_chip {
 	u32				wa_flags;
 	int				usb_icl_delta;
 	bool				typec_dfp;
-	unsigned int			usb_current_max;
 	unsigned int			usb_health;
 	int				typec_received_mode;
 
@@ -274,6 +310,7 @@ struct smbchg_chip {
 	struct led_classdev		led_cdev;
 	bool				skip_usb_notification;
 	struct iio_channel		*vchg_vadc_chan;
+	struct iio_channel		*usbin_vadc_chan;
 
 	/* voters */
 	struct votable			*fcc_votable;
@@ -289,22 +326,63 @@ struct smbchg_chip {
 	/* extcon for VBUS / ID notification to USB */
 	struct extcon_dev		*extcon;
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	struct power_supply		*lis_psy;
-	const char			*lis_psy_name;
-	int				stat1_gpio;
-	int				stat2_gpio;
-	int				stat1_active_low;
-	int				stat2_active_low;
-
-	struct chg_somc_params		somc_params;
-	struct usb_somc_params		usb_params;
+	struct wake_lock		chg_wake_lock;
+	bool				oem_lcd_is_on;
+	bool				probe_success;
+	int				lcd_on_iusb;
+	int				typeC_support_current_ma;
+	/* Modify for charge standard */
+	temp_region_type		mBattTempRegion;
+	enum chg_battery_status_type	battery_status;
+	short				mBattTempBoundT0;
+	short				mBattTempBoundT1;
+	short				mBattTempBoundT2;
+	short				mBattTempBoundT3;
+	short				mBattTempBoundT4;
+	short				mBattTempBoundT5;
+	short				mBattTempBoundT6;
+	bool				oem_disable_charge;
+	bool				oem_enable_charge;
+	bool				chg_done;
+	bool				chg_ovp;
+	bool				recharge_pending;
+	bool				recharge_status;
+	bool				usb_type_redetecting;
+	bool				temp_littel_cool_set_current_0_point_25c;
+	int				temp_normal_current_hvdcp; /* 3000 */
+	int				temp_warm_current_hvdcp; /* 1200 */
+	int				batt_health;
+	bool				is_power_changed;
+	unsigned int			aicl_current;
+	bool				time_out;
+	bool				disable_normal_chg_for_dash;
+	bool				allow_print_log;
+	bool				ship_mode;
+	bool				dash_on;
+	int				BATT_TEMP_T0;
+	int				BATT_TEMP_T1;
+	int				BATT_TEMP_T2;
+	int				BATT_TEMP_T3;
+	int				BATT_TEMP_T4;
+	int				BATT_TEMP_T5;
+	int				BATT_TEMP_T6;
+	int				cutoff_volt_with_charger;
+	unsigned int			ibatmax[TEMP_REGION_MAX];
+	unsigned int			vbatmax[TEMP_REGION_MAX];
+	unsigned int			vbatdet[TEMP_REGION_MAX];
+	unsigned int			record_chg_type_count;
+	unsigned int			ck_dash_count;
+#if defined(OP_BLANK_NOTIFIER)
+	struct notifier_block		fb_notif;
 #endif
+	struct notifier_block		typec_notif;
+	struct delayed_work 		update_heartbeat_work;
+	struct delayed_work 		re_det_work;
+	struct delayed_work 		check_switch_dash_work;
+	struct delayed_work 		non_standard_charger_check_work;
+	struct delayed_work 		rechk_sw_dsh_work;
 };
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#include "qpnp-smbcharger_extension.h"
-#endif
 
 enum qpnp_schg {
 	QPNP_SCHG,
@@ -343,12 +421,6 @@ enum print_reason {
 	PR_MISC		= BIT(5),
 	PR_WIPOWER	= BIT(6),
 	PR_TYPEC	= BIT(7),
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	PR_SOMC		= BIT(8),
-	PR_INFO		= BIT(9),
-	PR_THERM	= BIT(10),
-	PR_STEP_CHG	= BIT(11),
-#endif
 
 };
 
@@ -365,12 +437,6 @@ enum wake_reason {
 #define BATT_TYPE_FCC_VOTER	"BATT_TYPE_FCC_VOTER"
 #define RESTRICTED_CHG_FCC_VOTER	"RESTRICTED_CHG_FCC_VOTER"
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define TEMP_FCC_VOTER		"TEMP_FCC_VOTER"
-#define THERMAL_FCC_VOTER	"THERMAL_FCC_VOTER"
-#define STEP_FCC_VOTER		"STEP_FCC_VOTER"
-#define QNS_FCC_VOTER		"QNS_FCC_VOTER"
-#endif
 
 /* ICL VOTERS */
 #define PSY_ICL_VOTER		"PSY_ICL_VOTER"
@@ -414,9 +480,6 @@ enum wake_reason {
  */
 #define FAKE_BATTERY_EN_VOTER	"FAKE_BATTERY_EN_VOTER"
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define LOW_BATT_EN_VOTER	"LOW_BATT_EN_VOTER"
-#endif
 
 /* battchg_enable_voters */
 	/* userspace has disabled battery charging */
@@ -424,11 +487,6 @@ enum wake_reason {
 	/* battery charging disabled while loading battery profiles */
 #define BATTCHG_UNKNOWN_BATTERY_EN_VOTER "BATTCHG_UNKNOWN_BATTERY_EN_VOTER"
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define BATTCHG_LRC_EN_VOTER	"BATTCHG_LRC_EN_VOTER"
-	/* smart charging service has disabled during midnight */
-#define BATTCHG_SMART_EN_VOTER	"BATTCHG_SMART_EN_VOTER"
-#endif
 
 /* hw_aicl_rerun_enable_indirect_voters */
 /* enabled via device tree */
@@ -484,11 +542,7 @@ module_param_named(
 	int, 00600
 );
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-static int smbchg_default_hvdcp_icl_ma = 1700;
-#else
 static int smbchg_default_hvdcp_icl_ma = 1800;
-#endif
 module_param_named(
 	default_hvdcp_icl_ma, smbchg_default_hvdcp_icl_ma,
 	int, 00600
@@ -501,11 +555,7 @@ module_param_named(
 );
 
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-static int smbchg_default_dcp_icl_ma = 1500;
-#else
 static int smbchg_default_dcp_icl_ma = 1800;
-#endif
 module_param_named(
 	default_dcp_icl_ma, smbchg_default_dcp_icl_ma,
 	int, 00600
@@ -527,9 +577,25 @@ module_param_named(
 			pr_debug(fmt, ##__VA_ARGS__);	\
 	} while (0)
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#include "qpnp-smbcharger_extension_usb.c"
-#endif
+	struct smbchg_chip *g_chip;
+	static int smbchg_charging_en(struct smbchg_chip *chip, bool en);
+	static int get_prop_charger_voltage_now(struct smbchg_chip *chip);
+	static temp_region_type qpnp_battery_temp_region_get(struct smbchg_chip *chip);
+	static void qpnp_check_charger_uovp(struct smbchg_chip *chip);
+	static int qpnp_check_battery_temp(struct smbchg_chip *chip);
+	static int smbchg_set_usb_current_max(struct smbchg_chip *chip,
+			int current_ma);
+	static void qpnp_battery_temp_region_set(struct smbchg_chip *chip,
+			temp_region_type batt_temp_region);
+	static int fake_insertion_removal(struct smbchg_chip *chip, bool insertion);
+	static int update_dash_unplug_status(void);
+	static int set_dash_charger_present(int status);
+	static int get_batt_status(struct smbchg_chip *chip);
+	static struct external_battery_gauge *fast_charger = NULL;
+	static bool get_prop_fast_switch_to_normal(struct smbchg_chip *chip);
+	extern void mcu_en_gpio_set(int value);
+	extern void set_mcu_en_gpio_value(int value);
+	extern void usb_sw_gpio_set(int value);
 
 static int smbchg_read(struct smbchg_chip *chip, u8 *val,
 			u16 addr, int count)
@@ -886,10 +952,21 @@ static void read_usb_type(struct smbchg_chip *chip, char **usb_type_name,
 	int rc, type;
 	u8 reg;
 
+	if(get_prop_fast_switch_to_normal(chip) == true || chip->dash_present){
+		*usb_type_name = "DASH";
+		*usb_supply_type = POWER_SUPPLY_TYPE_DASH;
+		return;
+	}
 	if (!is_src_detect_high(chip)) {
 		pr_smb(PR_MISC, "src det low\n");
 		*usb_type_name = "Absent";
 		*usb_supply_type = POWER_SUPPLY_TYPE_UNKNOWN;
+		return;
+	}
+
+	if (chip->hvdcp_present) {
+		*usb_type_name = "HVDCP";
+		*usb_supply_type = POWER_SUPPLY_TYPE_USB_HVDCP;
 		return;
 	}
 
@@ -916,16 +993,23 @@ static void read_usb_type(struct smbchg_chip *chip, char **usb_type_name,
 #define BATT_TAPER_CHG_VAL		0x3
 #define CHG_INHIBIT_BIT			BIT(1)
 #define BAT_TCC_REACHED_BIT		BIT(7)
-#ifndef CONFIG_MACH_SONY_BLANC
+static bool is_bms_psy_present(struct smbchg_chip *chip)
+{
+	if (chip->bms_psy)
+		return true;
+
+	if (chip->bms_psy_name)
+		chip->bms_psy = power_supply_get_by_name(
+					(char *)chip->bms_psy_name);
+
+	return chip->bms_psy ? true : false;
+}
+
 static int __get_prop_batt_status(struct smbchg_chip *chip)
 {
 	int rc, status = POWER_SUPPLY_STATUS_DISCHARGING;
 	u8 reg = 0, chg_type;
 	bool charger_present, chg_inhibit;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	int smart_votabled, other_votabled = 0;
-	bool smart_charging_faked = false;
-#endif
 
 	charger_present = is_usb_present(chip) | is_dc_present(chip) |
 			  chip->hvdcp_3_det_ignore_uv;
@@ -956,112 +1040,25 @@ static int __get_prop_batt_status(struct smbchg_chip *chip)
 		 * when chg hold off happens the battery is
 		 * not charging
 		 */
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		if (!chip->batt_hot && !chip->batt_cold &&
-		     chip->therm_lvl_sel < (chip->thermal_levels - 1))
-			status = POWER_SUPPLY_STATUS_CHARGING;
-		else
-			status = POWER_SUPPLY_STATUS_NOT_CHARGING;
-#else
 		status = POWER_SUPPLY_STATUS_NOT_CHARGING;
-#endif
 		goto out;
 	}
 
 	chg_type = (reg & CHG_TYPE_MASK) >> CHG_TYPE_SHIFT;
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	other_votabled = get_client_vote(chip->battchg_suspend_votable,
-					BATTCHG_USER_EN_VOTER);
-	pr_smb(PR_MISC, "battchg suspend voter[%s] = %d\n",
-				BATTCHG_USER_EN_VOTER, other_votabled);
-
-	if (!other_votabled) {
-		other_votabled = get_client_vote(chip->battchg_suspend_votable,
-					BATTCHG_UNKNOWN_BATTERY_EN_VOTER);
-		pr_smb(PR_MISC, "battchg suspend voter[%s] = %d\n",
-				BATTCHG_UNKNOWN_BATTERY_EN_VOTER,
-				other_votabled);
-	}
-
-	if (!other_votabled) {
-		other_votabled = get_client_vote(chip->battchg_suspend_votable,
-					BATTCHG_LRC_EN_VOTER);
-		pr_smb(PR_MISC, "battchg suspend voter[%s] = %d\n",
-				BATTCHG_LRC_EN_VOTER,
-				other_votabled);
-	}
-
-	smart_votabled = get_client_vote(chip->battchg_suspend_votable,
-					BATTCHG_SMART_EN_VOTER);
-
-	pr_smb(PR_MISC, "battchg suspend voter[%s] = %d\n",
-				BATTCHG_SMART_EN_VOTER, other_votabled);
-
-	if (smart_votabled && !other_votabled) {
-		smart_charging_faked = true;
-		pr_smb(PR_MISC, "Fake charging due to smart charge\n");
-	}
-
-	if (!(chg_type == BATT_NOT_CHG_VAL && !chip->hvdcp_3_det_ignore_uv) ||
-	    smart_charging_faked ||
-	    (!chip->batt_hot && !chip->batt_cold &&
-	     chip->therm_lvl_sel < (chip->thermal_levels - 1) &&
-	     somc_chg_therm_is_not_charge(chip, chip->therm_lvl_sel)))
-		status = POWER_SUPPLY_STATUS_CHARGING;
-	else
-		status = POWER_SUPPLY_STATUS_DISCHARGING;
-#else
 	if (chg_type == BATT_NOT_CHG_VAL && !chip->hvdcp_3_det_ignore_uv)
 		status = POWER_SUPPLY_STATUS_DISCHARGING;
 	else
 		status = POWER_SUPPLY_STATUS_CHARGING;
-#endif
 
 out:
 	pr_smb_rt(PR_MISC, "CHGR_STS = 0x%02x\n", reg);
 	return status;
 }
-#else
-static int __lis_get_prop_batt_status(struct smbchg_chip *chip)
-{
-	int val, ret = POWER_SUPPLY_STATUS_DISCHARGING;
-
-	if (chip->fake_battery_status >= 0) {
-		ret = chip->fake_battery_status;
-		goto exit;
-	}
-	if (gpio_is_valid(chip->stat1_gpio)) {
-		val = gpio_get_value_cansleep(chip->stat1_gpio);
-		pr_smb(PR_STATUS, "stat1_gpio = 0x%02X ^ 0x%02X = 0x%02X\n",
-			val, chip->stat1_active_low,
-			(val ^ chip->stat1_active_low));
-		if (val ^ chip->stat1_active_low)
-			ret = POWER_SUPPLY_STATUS_CHARGING;
-	}
-
-	if (gpio_is_valid(chip->stat2_gpio)) {
-		val = gpio_get_value_cansleep(chip->stat2_gpio);
-		pr_smb(PR_STATUS, "stat2_gpio = 0x%02X ^ 0x%02X = 0x%02X\n",
-			val, chip->stat2_active_low,
-			(val ^ chip->stat2_active_low));
-		if (val ^ chip->stat2_active_low)
-			ret = POWER_SUPPLY_STATUS_FULL;
-	}
-
-exit:
-	pr_smb(PR_STATUS, "status = %d\n", ret);
-	return ret;
-}
-#endif
 
 static int get_prop_batt_status(struct smbchg_chip *chip)
 {
-#ifdef CONFIG_MACH_SONY_BLANC
-	return __lis_get_prop_batt_status(chip);
-#else
 	return __get_prop_batt_status(chip);
-#endif
 }
 
 #define BAT_PRES_STATUS			0x08
@@ -1154,69 +1151,9 @@ static int get_property_from_fg(struct smbchg_chip *chip,
 	return rc;
 }
 
-#if defined(CONFIG_QPNP_SMBCHARGER_EXTENSION) && \
-    defined(CONFIG_MACH_SONY_BLANC)
-static int get_property_from_lis(struct smbchg_chip *chip,
-		enum power_supply_property prop, int *val)
-{
-	int rc;
-	union power_supply_propval ret = {0, };
-
-	if (!chip->lis_psy && chip->lis_psy_name)
-		chip->lis_psy =
-			power_supply_get_by_name((char *)chip->lis_psy_name);
-	if (!chip->lis_psy) {
-		pr_smb(PR_STATUS, "no lis psy found\n");
-		return -EINVAL;
-	}
-
-	rc = power_supply_get_property(chip->lis_psy, prop, &ret);
-	if (rc) {
-		pr_smb(PR_STATUS,
-			"lis psy doesn't support reading prop %d rc = %d\n",
-			prop, rc);
-		return rc;
-	}
-
-	*val = ret.intval;
-	return rc;
-}
-#endif
 
 #define DEFAULT_BATT_CAPACITY	50
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-__attribute__((always_inline))
-static inline int __somc_chg_get_prop_batt_capacity(struct smbchg_chip *chip)
-{
-	int capacity, rc;
-
-	if (chip->fake_battery_soc >= 0) {
-		capacity = chip->fake_battery_soc;
-		goto exit;
-	}
-
-#ifdef CONFIG_MACH_SONY_BLANC
-	rc = get_property_from_lis(chip, POWER_SUPPLY_PROP_CAPACITY, &capacity);
-	if (rc) {
-		pr_smb(PR_STATUS, "Couldn't get capacity rc = %d\n", rc);
-		capacity = DEFAULT_BATT_CAPACITY;
-	}
-#else
-	rc = get_property_from_fg(chip, POWER_SUPPLY_PROP_CAPACITY, &capacity);
-	if (rc) {
-		pr_smb(PR_STATUS, "Couldn't get capacity rc = %d\n", rc);
-		capacity = DEFAULT_BATT_CAPACITY;
-	}
-#endif /* CONFIG_MACH_SONY_BLANC */
-exit:
-	somc_chg_lrc_check(chip);
-	capacity = somc_chg_lrc_get_capacity(&chip->somc_params, capacity);
-	somc_chg_shutdown_lowbatt(chip);
-
-	return capacity;
-}
-#else
 __attribute__((always_inline))
 static inline int __get_prop_batt_capacity(struct smbchg_chip *chip)
 {
@@ -1233,15 +1170,10 @@ static inline int __get_prop_batt_capacity(struct smbchg_chip *chip)
 
 	return capacity;
 }
-#endif /* CONFIG_QPNP_SMBCHARGER_EXTENSION */
 
 static int get_prop_batt_capacity(struct smbchg_chip *chip)
 {
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	return __somc_chg_get_prop_batt_capacity(chip);
-#else
 	return __get_prop_batt_capacity(chip);
-#endif
 }
 
 #define DEFAULT_BATT_TEMP		200
@@ -1249,12 +1181,10 @@ static int get_prop_batt_temp(struct smbchg_chip *chip)
 {
 	int temp, rc;
 
-#if defined(CONFIG_QPNP_SMBCHARGER_EXTENSION) && \
-    defined(CONFIG_MACH_SONY_BLANC)
-	rc = get_property_from_lis(chip, POWER_SUPPLY_PROP_TEMP, &temp);
-#else
+	if (use_fake_temp)
+		return fake_temp;
+
 	rc = get_property_from_fg(chip, POWER_SUPPLY_PROP_TEMP, &temp);
-#endif
 	if (rc) {
 		pr_smb(PR_STATUS, "Couldn't get temperature rc = %d\n", rc);
 		temp = DEFAULT_BATT_TEMP;
@@ -1289,7 +1219,6 @@ static int get_prop_batt_resistance_id(struct smbchg_chip *chip)
 	return rbatt;
 }
 
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
 #define DEFAULT_BATT_FULL_CHG_CAPACITY	0
 static int get_prop_batt_full_charge(struct smbchg_chip *chip)
 {
@@ -1302,19 +1231,13 @@ static int get_prop_batt_full_charge(struct smbchg_chip *chip)
 	}
 	return bfc;
 }
-#endif
 
 #define DEFAULT_BATT_VOLTAGE_NOW	0
 static int get_prop_batt_voltage_now(struct smbchg_chip *chip)
 {
 	int uv, rc;
 
-#if defined(CONFIG_QPNP_SMBCHARGER_EXTENSION) && \
-    defined(CONFIG_MACH_SONY_BLANC)
-	rc = get_property_from_lis(chip, POWER_SUPPLY_PROP_VOLTAGE_NOW, &uv);
-#else
 	rc = get_property_from_fg(chip, POWER_SUPPLY_PROP_VOLTAGE_NOW, &uv);
-#endif
 	if (rc) {
 		pr_smb(PR_STATUS, "Couldn't get voltage rc = %d\n", rc);
 		uv = DEFAULT_BATT_VOLTAGE_NOW;
@@ -1334,6 +1257,20 @@ static int get_prop_batt_voltage_max_design(struct smbchg_chip *chip)
 		uv = DEFAULT_BATT_VOLTAGE_MAX_DESIGN;
 	}
 	return uv;
+}
+
+/* yangfb@bsp, 20171001 adapter firmware update */
+int get_prop_fast_adapter_update(struct smbchg_chip *chg)
+{
+	int update_status;
+
+	if (fast_charger && fast_charger->get_adapter_update)
+		update_status = fast_charger->get_adapter_update();
+	else {
+		pr_err("no fast_charger register found\n");
+		update_status = ADAPTER_FW_UPDATE_NONE;
+	}
+	return update_status;
 }
 
 static int get_prop_batt_health(struct smbchg_chip *chip)
@@ -1638,9 +1575,6 @@ static int smbchg_charging_en(struct smbchg_chip *chip, bool en)
 #define USBIN_SUSPEND_BIT	BIT(4)
 #define CURRENT_100_MA		100
 #define CURRENT_150_MA		150
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define CURRENT_400_MA		400
-#endif
 #define CURRENT_500_MA		500
 #define CURRENT_900_MA		900
 #define CURRENT_1500_MA		1500
@@ -1726,6 +1660,137 @@ static int smbchg_set_aicl_rerun_period_s(struct smbchg_chip *chip,
 			mask, reg);
 }
 
+enum type_c_host_cur {
+	TYPE_C_HOST_CUR_NO = 0, /* no current */
+	TYPE_C_HOST_CUR_900_500,  /* default USB */
+	TYPE_C_HOST_CUR_1500,  /* 1.5A */
+	TYPE_C_HOST_CUR_3000,  /* 3A */
+};
+
+static ssize_t test_chg_vol_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%d\n", fake_chgvol);
+}
+
+static ssize_t test_chg_vol_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	long val = simple_strtol(buf, NULL, 10);
+
+	if (val == 9898) {
+		use_fake_chgvol = false;
+		fake_chgvol = 0;
+	} else {
+		use_fake_chgvol = true;
+		fake_chgvol = val;
+	}
+
+	return size;
+}
+static DEVICE_ATTR(test_chg_vol, S_IRUGO | S_IWUSR,
+		test_chg_vol_show, test_chg_vol_store);
+
+static ssize_t test_temp_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%d\n", fake_temp);
+}
+
+static ssize_t test_temp_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	long val = simple_strtol(buf, NULL, 10);
+
+	if (val == 9898) {
+		use_fake_temp = false;
+		fake_temp = 300;
+	} else {
+		use_fake_temp = true;
+		fake_temp = val;
+	}
+
+	return size;
+}
+static DEVICE_ATTR(test_temp, S_IRUGO | S_IWUSR,
+		test_temp_show, test_temp_store);
+
+static ssize_t test_authentic_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%d\n", fake_authentic);
+}
+
+static ssize_t test_authentic_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	long val = simple_strtol(buf, NULL, 10);
+
+	if (val == 9898) {
+		use_fake_authentic = false;
+		fake_authentic = 4000;
+	} else {
+		use_fake_authentic = true;
+		fake_authentic = val;
+	}
+
+	return size;
+}
+static DEVICE_ATTR(test_authentic, S_IRUGO | S_IWUSR,
+		test_authentic_show, test_authentic_store);
+
+static int get_prop_chg_protect_status(struct smbchg_chip *chip)
+{
+	int temp, vbus_mv, charger_present = 0;
+	bool batt_present;
+	temp_region_type temp_region;
+
+	if (use_fake_authentic)
+		return fake_authentic;
+
+	charger_present = is_usb_present(chip) | is_dc_present(chip);
+	if (!charger_present)
+		return 0;
+
+	temp = get_prop_batt_temp(chip);
+	vbus_mv = get_prop_charger_voltage_now(chip);
+	batt_present = get_prop_batt_present(chip);
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if (chip->chg_ovp && vbus_mv >= CHG_SOFT_OVP_MV - 100)
+		return PROTECT_CHG_OVP;
+	else if (BATT_REMOVE_TEMP > temp || !batt_present)
+		return  PROTECT_BATT_MISSING;
+	else if (BATT_STATUS_BAD == chip->battery_status)
+		return PROTECT_BATT_OVP;
+	else if (true == chip->time_out)
+		return PROTECT_CHG_OVERTIME;
+	else if (temp_region == BATT_TEMP_HOT)
+		return PROTECT_BATT_TEMP_REGION__HOT;
+	else if (temp_region == BATT_TEMP_COLD)
+		return PROTECT_BATT_TEMP_REGION_COLD;
+	else if (temp_region == BATT_TEMP_LITTLE_COLD
+			&& (chip->chg_done || chip->recharge_status))
+		return PROTECT_BATT_TEMP_REGION_LITTLE_COLD;
+	else if (temp_region == BATT_TEMP_WARM
+			&& (chip->chg_done || chip->recharge_status))
+		return PROTECT_BATT_TEMP_REGION_WARM;
+	else
+		return 0;
+}
+
+static bool get_prop_fastchg_status(struct smbchg_chip *chip)
+{
+	bool dash_started;
+	int capacity = get_prop_batt_capacity(chip);
+
+	dash_started = chip->dash_present;
+	if (dash_started || (chip->hvdcp_present
+			&& capacity >= 1 && capacity <= 85))
+		return true;
+
+	return false;
+}
+
 static struct power_supply *get_parallel_psy(struct smbchg_chip *chip)
 {
 	if (!chip->parallel.avail)
@@ -1788,15 +1853,7 @@ static void smbchg_usb_update_online_work(struct work_struct *work)
 						USER_EN_VOTER);
 	int online;
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	bool low_batt_enabled = !get_client_vote(chip->usb_suspend_votable,
-						LOW_BATT_EN_VOTER);
-
-	online = user_enabled && low_batt_enabled && chip->usb_present &&
-			!chip->somc_params.apsd.rerun_wait_irq;
-#else
 	online = user_enabled && chip->usb_present && !chip->very_weak_charger;
-#endif
 
 	mutex_lock(&chip->usb_set_online_lock);
 	if (chip->usb_online != online) {
@@ -1906,6 +1963,8 @@ static int smbchg_set_usb_current_max(struct smbchg_chip *chip,
 		return 0;
 	}
 	pr_smb(PR_STATUS, "USB current_ma = %d\n", current_ma);
+	if (chip->typeC_support_current_ma < current_ma)
+		current_ma = chip->typeC_support_current_ma;
 
 	if (current_ma <= SUSPEND_CURRENT_MA) {
 		/* suspend the usb if current <= 2mA */
@@ -1918,14 +1977,38 @@ static int smbchg_set_usb_current_max(struct smbchg_chip *chip,
 
 	switch (chip->usb_supply_type) {
 	case POWER_SUPPLY_TYPE_USB:
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		if (current_ma > CURRENT_400_MA)
-			current_ma = CURRENT_400_MA;
-		/* fall through */
-#else
 		if ((current_ma < CURRENT_150_MA) &&
 				(chip->wa_flags & SMBCHG_USB100_WA))
 			current_ma = CURRENT_150_MA;
+
+		/* handle special SDP case when USB reports high current */
+		if (current_ma > CURRENT_900_MA && !chip->usb_enum_status) {
+			if (chip->cfg_override_usb_current) {
+				/*
+				 * allow setting the current value as reported
+				 * by USB driver.
+				 */
+				rc = smbchg_set_high_usb_chg_current(chip,
+							current_ma);
+				if (rc < 0) {
+					pr_err("Couldn't set %dmA rc = %d\n",
+							current_ma, rc);
+					goto out;
+				}
+				rc = smbchg_masked_write(chip,
+					chip->usb_chgpth_base + CMD_IL,
+					ICL_OVERRIDE_BIT, ICL_OVERRIDE_BIT);
+				if (rc < 0)
+					pr_err("Couldn't set ICL override rc = %d\n",
+							rc);
+			} else {
+				/* default to 500mA */
+				current_ma = CURRENT_500_MA;
+			}
+			pr_smb(PR_STATUS,
+				"override_usb_current=%d current_ma set to %d\n",
+				chip->cfg_override_usb_current, current_ma);
+		}
 
 		if (current_ma < CURRENT_150_MA) {
 			/* force 100mA */
@@ -2002,7 +2085,6 @@ static int smbchg_set_usb_current_max(struct smbchg_chip *chip,
 			chip->usb_max_current_ma = 900;
 		}
 		break;
-#endif
 	case POWER_SUPPLY_TYPE_USB_CDP:
 		if (current_ma < CURRENT_1500_MA) {
 			/* use override for CDP */
@@ -2252,9 +2334,6 @@ static int smbchg_get_aicl_level_ma(struct smbchg_chip *chip)
 	}
 	if (reg & AICL_SUSP_BIT) {
 		pr_warn("AICL suspended: %02x\n", reg);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		somc_chg_charge_error_event(chip, CHGERR_AICL_SUSPENDED);
-#endif
 		return 0;
 	}
 	reg &= ICL_STS_MASK;
@@ -2859,18 +2938,12 @@ static int set_usb_current_limit_vote_cb(struct votable *votable,
 	return 0;
 }
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define HVDCP3_THERM_1ST_DELAY_MS 10000
-#define HVDCP3_THERM_DELAY_MS 1000
-#endif
 static int smbchg_system_temp_level_set(struct smbchg_chip *chip,
 								int lvl_sel)
 {
 	int rc = 0;
 	int prev_therm_lvl;
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
 	int thermal_icl_ma;
-#endif
 
 	if (!chip->thermal_mitigation) {
 		dev_err(chip->dev, "Thermal mitigation not supported\n");
@@ -2892,49 +2965,9 @@ static int smbchg_system_temp_level_set(struct smbchg_chip *chip,
 		return 0;
 
 	mutex_lock(&chip->therm_lvl_lock);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	if (somc_chg_hvdcp3_is_preparing(chip)) {
-		pr_smb(PR_STATUS,
-			"Retry to set thermal level during hvdcp3 preparing\n");
-		somc_chg_therm_level_set(chip, lvl_sel);
-		goto out;
-	} else {
-		pr_smb(PR_STATUS, "set thermal lv to %d\n", lvl_sel);
-	}
-#endif
 	prev_therm_lvl = chip->therm_lvl_sel;
 	chip->therm_lvl_sel = lvl_sel;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	if (chip->therm_lvl_sel == (chip->thermal_levels - 1) ||
-	    somc_chg_therm_is_not_charge(chip, chip->therm_lvl_sel)) {
-#else
-	if (chip->therm_lvl_sel == (chip->thermal_levels - 1)) {
-#endif
-		/*
-		 * Disable charging if highest value selected by
-		 * setting the DC and USB path in suspend
-		 */
-		rc = vote(chip->dc_suspend_votable, THERMAL_EN_VOTER, true, 0);
-		if (rc < 0) {
-			dev_err(chip->dev,
-				"Couldn't set dc suspend rc %d\n", rc);
-			goto out;
-		}
-		rc = vote(chip->usb_suspend_votable, THERMAL_EN_VOTER, true, 0);
-		if (rc < 0) {
-			dev_err(chip->dev,
-				"Couldn't set usb suspend rc %d\n", rc);
-			goto out;
-		}
-		goto out;
-	}
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	rc = somc_chg_therm_set_mitigation_params(chip);
-	if (chip->somc_params.hvdcp3.hvdcp3_detected) {
-		somc_chg_hvdcp3_therm_adjust_start(chip, HVDCP3_THERM_DELAY_MS);
-	}
-#else
 	if (chip->therm_lvl_sel == 0) {
 		rc = vote(chip->usb_icl_votable, THERMAL_ICL_VOTER, false, 0);
 		if (rc < 0)
@@ -2958,14 +2991,8 @@ static int smbchg_system_temp_level_set(struct smbchg_chip *chip,
 		if (rc < 0)
 			pr_err("Couldn't vote for DC thermal ICL rc=%d\n", rc);
 	}
-#endif
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	if (prev_therm_lvl == (chip->thermal_levels - 1) ||
-	    somc_chg_therm_is_not_charge(chip, prev_therm_lvl)) {
-#else
 	if (prev_therm_lvl == chip->thermal_levels - 1) {
-#endif
 		/*
 		 * If previously highest value was selected charging must have
 		 * been disabed. Enable charging by taking the DC and USB path
@@ -2987,9 +3014,6 @@ static int smbchg_system_temp_level_set(struct smbchg_chip *chip,
 	}
 out:
 	mutex_unlock(&chip->therm_lvl_lock);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	power_supply_changed(chip->batt_psy);
-#endif
 	return rc;
 }
 
@@ -3436,6 +3460,7 @@ static void smbchg_cc_esr_wa_check(struct smbchg_chip *chip)
 
 static void smbchg_soc_changed(struct smbchg_chip *chip)
 {
+	return; /* do nothing */
 	smbchg_cc_esr_wa_check(chip);
 }
 
@@ -3623,7 +3648,6 @@ static int smbchg_icl_loop_disable_check(struct smbchg_chip *chip)
 
 #define UNKNOWN_BATT_TYPE	"Unknown Battery"
 #define LOADING_BATT_TYPE	"Loading Battery Data"
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
 static int smbchg_config_chg_battery_type(struct smbchg_chip *chip)
 {
 	int rc = 0, max_voltage_uv = 0, fastchg_ma = 0, ret = 0, iterm_ua = 0;
@@ -3736,12 +3760,8 @@ static int smbchg_config_chg_battery_type(struct smbchg_chip *chip)
 			}
 		}
 	}
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	ret = somc_chg_set_step_charge_params(chip, profile_node);
-#endif
 	return ret;
 }
-#endif
 
 #define MAX_INV_BATT_ID		7700
 #define MIN_INV_BATT_ID		7300
@@ -3777,89 +3797,295 @@ static void check_battery_type(struct smbchg_chip *chip)
 static void smbchg_external_power_changed(struct power_supply *psy)
 {
 	struct smbchg_chip *chip = power_supply_get_drvdata(psy);
-	union power_supply_propval prop = {0,};
-	int rc, current_limit = 0, soc;
-	enum power_supply_type usb_supply_type;
-	char *usb_type_name = "null";
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	enum power_supply_type type = POWER_SUPPLY_TYPE_UNKNOWN;
-#endif
+	int current_limit = 0;
+	static int pre_current_limit;
+	int rc, soc;
 
 
-	if (chip->bms_psy_name)
-		chip->bms_psy =
-			power_supply_get_by_name((char *)chip->bms_psy_name);
-
-	smbchg_aicl_deglitch_wa_check(chip);
-	if (chip->bms_psy) {
-		check_battery_type(chip);
+	if (is_bms_psy_present(chip)) {
 		soc = get_prop_batt_capacity(chip);
 		if (chip->previous_soc != soc) {
 			chip->previous_soc = soc;
 			smbchg_soc_changed(chip);
 		}
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		somc_chg_check_soc(chip, soc);
-#else
 		rc = smbchg_config_chg_battery_type(chip);
 		if (rc)
 			pr_smb(PR_MISC,
 				"Couldn't update charger configuration rc=%d\n",
 									rc);
-#endif
 	}
 
-	rc = power_supply_get_property(chip->usb_psy,
-				POWER_SUPPLY_PROP_CHARGING_ENABLED, &prop);
-	if (rc == 0)
-		vote(chip->usb_suspend_votable, POWER_SUPPLY_EN_VOTER,
-				!prop.intval, 0);
+	/* the usb psy reports CURRENT_MAX from the PSY_ICL vote */
+	current_limit = get_client_vote(chip->usb_icl_votable, PSY_ICL_VOTER);
+	if (current_limit < 0)
+		current_limit = 0;
 
-	current_limit = chip->usb_current_max / 1000;
-
-	/* Override if type-c charger used */
-	if (chip->typec_current_ma > 500 &&
-			current_limit < chip->typec_current_ma)
-		current_limit = chip->typec_current_ma;
-
-	read_usb_type(chip, &usb_type_name, &usb_supply_type);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	rc = power_supply_get_property(chip->usb_psy,
-				POWER_SUPPLY_PROP_TYPE, &prop);
-	if (rc == 0)
-		type = prop.intval;
-
-	if (type == POWER_SUPPLY_TYPE_RETRY_DET) {
-		pr_smb(PR_SOMC,
-			"claimed RETRY_DET, rerun apsd, type %d -> %d\n",
-							usb_supply_type, type);
-		goto rerun_apsd;
+	if (current_limit <= 2 && get_prop_batt_present(chip)) {
+		/* charger removed, set pre_current_limit 0 */
+		pre_current_limit = 0;
+		chip->chg_ovp = false;
+		chip->aicl_current = 0;
 	}
-#endif
 
-	if (usb_supply_type != POWER_SUPPLY_TYPE_USB)
-		goto  skip_current_for_non_sdp;
-
-	pr_smb(PR_MISC, "usb type = %s current_limit = %d\n",
-			usb_type_name, current_limit);
-
-	rc = vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
+	if (current_limit && current_limit != pre_current_limit) {
+		/* check battery temp if current_limit is changed */
+		chip->is_power_changed = true;
+		qpnp_check_battery_temp(chip);
+		/* use oem temp control logic */
+		pr_info("change usb_target_current_ma = %d\n",
 				current_limit);
-	if (rc < 0)
-		pr_err("Couldn't update USB PSY ICL vote rc=%d\n", rc);
+		rc = vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
+				current_limit);
+		if (rc < 0)
+			pr_err("Couldn't update USB PSY ICL vote rc=%d\n", rc);
+		pre_current_limit = current_limit;
+	}
 
-skip_current_for_non_sdp:
+	/* adjust vfloat */
 	smbchg_vfloat_adjust_check(chip);
 
 	if (chip->batt_psy)
 		power_supply_changed(chip->batt_psy);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	return;
-rerun_apsd:
-	somc_chg_apsd_rerun(chip);
-#endif
 }
+
+static void switch_mode_to_normal(void)
+{
+	usb_sw_gpio_set(0);
+	mcu_en_gpio_set(1);
+}
+
+void fastcharge_information_register(struct external_battery_gauge *fast_chg)
+{
+	if (fast_charger) {
+		fast_charger = fast_chg;
+		pr_err("multiple battery gauge called\n");
+	} else {
+		fast_charger = fast_chg;
+	}
+}
+EXPORT_SYMBOL(fastcharge_information_register);
+
+void fastcharge_information_unregister(struct external_battery_gauge *fast_chg)
+{
+	fast_charger = NULL;
+}
+EXPORT_SYMBOL(fastcharge_information_unregister);
+
+static int get_prop_charger_voltage_now(struct smbchg_chip *chip)
+{
+	int rc = 0, uv;
+
+	if (use_fake_chgvol)
+		return fake_chgvol;
+
+	if (!chip->usbin_vadc_chan) {
+		pr_err("%s: no usbin adc channel!\n", __func__);
+		return 0;
+	}
+	rc = iio_read_channel_processed(chip->usbin_vadc_chan, &uv);
+	if (rc < 0) {
+		pr_err("Unable to read usbin rc=%d\n", rc);
+		return 0;
+	}
+	return uv / 1000;
+}
+
+static bool get_prop_fast_chg_started(struct smbchg_chip *chip)
+{
+	if(get_prop_fast_adapter_update(chip)
+		== ADAPTER_FW_NEED_UPDATE)
+	return true;
+
+	if (fast_charger && fast_charger->fast_chg_started) {
+		return fast_charger->fast_chg_started();
+	} else {
+		pr_err("no batt gauge assuming false\n");
+		return false;
+	}
+}
+
+static bool qpnp_get_fast_low_temp_full(struct smbchg_chip *chip)
+{
+	if (fast_charger && fast_charger->get_fast_low_temp_full)
+		return fast_charger->get_fast_low_temp_full();
+	else {
+		pr_err("no batt gauge assuming false\n");
+		return false;
+	}
+}
+
+static bool qpnp_get_fast_chg_allow(struct smbchg_chip *chip)
+{
+	if (fast_charger && fast_charger->get_fast_chg_allow)
+		return fast_charger->get_fast_chg_allow();
+	else {
+		pr_err("no batt gauge assuming false\n");
+		return false;
+	}
+}
+
+static bool get_prop_fast_switch_to_normal(struct smbchg_chip *chip)
+{
+	if (fast_charger && fast_charger->fast_switch_to_normal)
+		return fast_charger->fast_switch_to_normal();
+	else {
+		pr_err("no batt gauge assuming false\n");
+		return false;
+	}
+}
+
+static bool set_prop_fast_switch_to_normal_false(struct smbchg_chip *chip)
+{
+	if (fast_charger && fast_charger->set_switch_to_noraml_false)
+		return fast_charger->set_switch_to_noraml_false();
+	else {
+		pr_err("no batt gauge assuming false\n");
+		return false;
+	}
+}
+
+static bool get_fastchg_firmware_updated_status(struct smbchg_chip *chip)
+{
+	if (fast_charger && fast_charger->get_fastchg_firmware_already_updated)
+		return fast_charger->get_fastchg_firmware_already_updated();
+	else {
+		pr_err("no batt gauge assuming false\n");
+		return false;
+	}
+}
+
+bool is_fastchg_allowed(struct smbchg_chip *chip)
+{
+	int temp;
+	static int pre_temp = 0;
+	bool low_temp_full, switch_to_normal, fw_updated;
+	enum power_supply_type usb_supply_type;
+	char *usb_type_name = "null";
+
+	temp = get_prop_batt_temp(chip);
+	low_temp_full = qpnp_get_fast_low_temp_full(chip);
+	fw_updated = get_fastchg_firmware_updated_status(chip);
+	read_usb_type(chip, &usb_type_name, &usb_supply_type);
+
+	if (!fw_updated)
+		return false;
+
+	if (temp < 165 || temp > 430) {
+		if (temp != pre_temp) {
+			pr_err("temp=%d is not allow to swith fastchg\n", temp);
+		}
+		pre_temp = temp;
+		return false;
+	}
+
+	switch_to_normal = get_prop_fast_switch_to_normal(chip);
+	if (switch_to_normal)
+		return false;
+
+	return true;
+}
+
+static bool qpnp_set_fast_chg_allow(struct smbchg_chip *chip, bool enable)
+{
+	if (fast_charger && fast_charger->set_fast_chg_allow)
+		return fast_charger->set_fast_chg_allow(enable);
+	else {
+		pr_err("no batt gauge assuming false\n");
+		return false;
+	}
+}
+#define TIME_200MS 200
+#define TIME_3S 3000
+#define DASH_CHECK_COUNT 4
+
+static bool usb_switched = false;
+static void set_usb_switch(struct smbchg_chip *chg, bool enable)
+{
+	int retrger_time;
+	if (!fast_charger) {
+		pr_err("no fast_charger register found\n");
+		return;
+	}
+
+	if (enable) {
+		pr_err("switch on fastchg\n");
+		if (chg->boot_usb_present && chg->re_trigr_dash_done) {
+			vote(chg->usb_icl_votable, PSY_ICL_VOTER,
+					true, 0);
+			usleep_range(500000, 510000);
+			vote(chg->usb_icl_votable, PSY_ICL_VOTER,
+					true, CURRENT_1500_MA);
+		}
+		set_mcu_en_gpio_value(1);
+		msleep(10);
+		usb_sw_gpio_set(1);
+		msleep(10);
+		mcu_en_gpio_set(0);
+		if (chg->boot_usb_present)
+			retrger_time = TIME_3S;
+		else
+			retrger_time = TIME_200MS;
+		if (!chg->re_trigr_dash_done)
+			schedule_delayed_work(&chg->rechk_sw_dsh_work,
+					msecs_to_jiffies(retrger_time));
+	} else {
+		pr_err("switch off fastchg\n");
+		usb_sw_gpio_set(0);
+		mcu_en_gpio_set(1);
+	}
+}
+
+static void switch_fast_chg(struct smbchg_chip *chg)
+{
+	bool fastchg_allowed, is_allowed;
+	static bool pre_is_allowed;
+
+	chg->dash_on = get_prop_fastchg_status(chg);
+	mutex_lock(&chg->sw_dash_lock);
+	if (gpio_get_value(135) && chg->dash_on) {
+		mutex_unlock(&chg->sw_dash_lock);
+		return;
+	}
+	if (!is_usb_present(chg)) {
+		mutex_unlock(&chg->sw_dash_lock);
+		return;
+	}
+	fastchg_allowed = qpnp_get_fast_chg_allow(chg);
+	if (!fastchg_allowed) {
+		is_allowed = is_fastchg_allowed(chg);
+	if (pre_is_allowed != is_allowed) {
+		pre_is_allowed = is_allowed;
+		pr_info("is_allowed = %d\n", is_allowed);
+	}
+		if (is_allowed) {
+			set_usb_switch(chg, true);
+			qpnp_set_fast_chg_allow(chg, true);
+		}
+	}
+	mutex_unlock(&chg->sw_dash_lock);
+}
+
+static bool qpnp_get_fast_chg_ing(struct smbchg_chip *chip)
+{
+	if (fast_charger && fast_charger->get_fast_chg_ing)
+		return fast_charger->get_fast_chg_ing();
+	else {
+		pr_err("no batt gauge assuming false\n");
+		return false;
+	}
+}
+
+static int qpnp_get_ng_count(struct smbchg_chip *chip)
+{
+	if (fast_charger && fast_charger->get_ng_count)
+		return fast_charger->get_ng_count();
+
+	pr_err("no fast_charger register found\n");
+	return 0;
+}
+
+static void dump_regs(struct smbchg_chip *chip);
 
 static int smbchg_otg_regulator_enable(struct regulator_dev *rdev)
 {
@@ -3927,10 +4153,6 @@ struct regulator_ops smbchg_otg_reg_ops = {
 	.enable		= smbchg_otg_regulator_enable,
 	.disable	= smbchg_otg_regulator_disable,
 	.is_enabled	= smbchg_otg_regulator_is_enable,
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	.register_ocp_notification
-			= somc_usb_otg_regulator_register_ocp_notification,
-#endif
 };
 
 #define USBIN_CHGR_CFG			0xF1
@@ -4424,13 +4646,8 @@ static void smbchg_vfloat_adjust_work(struct work_struct *work)
 	}
 
 	set_property_on_fg(chip, POWER_SUPPLY_PROP_UPDATE_NOW, 1);
-#ifdef CONFIG_MACH_SONY_BLANC
-	rc = get_property_from_lis(chip,
-			POWER_SUPPLY_PROP_VOLTAGE_NOW, &vbat_uv);
-#else
 	rc = get_property_from_fg(chip,
 			POWER_SUPPLY_PROP_VOLTAGE_NOW, &vbat_uv);
-#endif
 	if (rc) {
 		pr_smb(PR_STATUS,
 			"bms psy does not support voltage rc = %d\n", rc);
@@ -4546,15 +4763,12 @@ static int smbchg_set_optimal_charging_mode(struct smbchg_chip *chip, int type)
 	return 0;
 }
 
-#define DEFAULT_SDP_MA		100
+#define DEFAULT_SDP_MA		500
 #define DEFAULT_CDP_MA		1500
 static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 						enum power_supply_type type)
 {
 	int rc, current_limit_ma;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	const union power_supply_propval pval = {type, };
-#endif
 
 	/*
 	 * if the type is not unknown, set the type before changing ICL vote
@@ -4569,7 +4783,6 @@ static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 	 * modes, skip all BC 1.2 current if external typec is supported.
 	 * Note: for SDP supporting current based on USB notifications.
 	 */
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
 	if (chip->typec_psy && (type != POWER_SUPPLY_TYPE_USB))
 		current_limit_ma = chip->typec_current_ma;
 	else if (type == POWER_SUPPLY_TYPE_USB)
@@ -4582,9 +4795,6 @@ static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 		current_limit_ma = smbchg_default_hvdcp3_icl_ma;
 	else
 		current_limit_ma = smbchg_default_dcp_icl_ma;
-#else
-	current_limit_ma = somc_chg_get_current_ma(chip, type);
-#endif
 	pr_smb(PR_STATUS, "Type %d: setting mA = %d\n",
 		type, current_limit_ma);
 	rc = vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
@@ -4596,9 +4806,11 @@ static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 
 	/* otherwise if it is unknown, set type after removing the vote */
 	if (type == POWER_SUPPLY_TYPE_UNKNOWN) {
-		rc = vote(chip->usb_icl_votable, PSY_ICL_VOTER, true, 0);
-		if (rc < 0)
-			pr_err("Couldn't vote for new USB ICL rc=%d\n", rc);
+		if(chip->redect_charger_type_done) {
+			rc = vote(chip->usb_icl_votable, PSY_ICL_VOTER, true, 0);
+			if (rc < 0)
+				pr_err("Couldn't vote for new USB ICL rc=%d\n", rc);
+		}
 		chip->usb_supply_type = type;
 	}
 	/*
@@ -4618,20 +4830,6 @@ static int smbchg_change_usb_supply_type(struct smbchg_chip *chip,
 	if (!chip->skip_usb_notification)
 		power_supply_changed(chip->usb_psy);
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-/*	if (chip->typec_psy)
-		power_supply_set_supply_type(chip->typec_psy, type);*/
-	if (chip->typec_psy)
-		power_supply_set_property(chip->typec_psy,
-			POWER_SUPPLY_PROP_TYPE, &pval);		
-	if (!chip->skip_usb_notification) {
-		union power_supply_propval val = {
-				chip->somc_params.chg_det.sub_type, };
-
-		power_supply_set_property(chip->usb_psy,
-				POWER_SUPPLY_PROP_SUB_TYPE, &val);
-	}
-#endif
 
 	/* set the correct buck switching frequency */
 	rc = smbchg_set_optimal_charging_mode(chip, type);
@@ -4694,6 +4892,9 @@ static void smbchg_hvdcp_det_work(struct work_struct *work)
 	int rc;
 
 	if (is_hvdcp_present(chip)) {
+		pr_info("HVDCP is present\n");
+		chip->hvdcp_present = true;
+		chip->aicl_current = DWC3_HVDCP_CHG_MAX;
 		if (!chip->hvdcp3_supported &&
 			(chip->wa_flags & SMBCHG_HVDCP_9V_EN_WA)) {
 			/* force HVDCP 2.0 */
@@ -4702,37 +4903,6 @@ static void smbchg_hvdcp_det_work(struct work_struct *work)
 				pr_err("could not force 9V HVDCP continuing rc=%d\n",
 						rc);
 		}
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		if (!somc_chg_therm_is_hvdcp_limit(chip)) {
-			smbchg_change_usb_supply_type(chip,
-					POWER_SUPPLY_TYPE_USB_HVDCP);
-			if (chip->batt_psy)
-				power_supply_changed(chip->batt_psy);
-			smbchg_aicl_deglitch_wa_check(chip);
-		} else {
-			somc_chg_therm_set_hvdcp_en(chip);
-		}
-	} else if (chip->typec_psy) {
-		mutex_lock(&chip->usb_status_lock);
-		if (chip->usb_present) {
-			int current_limit_ma;
-
-			chip->somc_params.chg_det.settled_not_hvdcp = true;
-			current_limit_ma = somc_chg_get_current_ma(chip,
-							chip->usb_supply_type);
-			pr_smb(PR_TYPEC, "Update mA = %d\n", current_limit_ma);
-			rc = vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
-							current_limit_ma);
-			if (rc < 0)
-				pr_err("Couldn't vote for new USB ICL rc=%d\n",
-									rc);
-		}
-		mutex_unlock(&chip->usb_status_lock);
-	}
-	rc = somc_chg_therm_set_icl(chip);
-	if (rc < 0)
-		pr_err("Couldn't vote thermal ICL rc=%d\n", rc);
-#else
 		smbchg_change_usb_supply_type(chip,
 				POWER_SUPPLY_TYPE_USB_HVDCP);
 		if (chip->batt_psy)
@@ -4740,7 +4910,6 @@ static void smbchg_hvdcp_det_work(struct work_struct *work)
 		smbchg_aicl_deglitch_wa_check(chip);
 	}
 	smbchg_relax(chip, PM_DETECT_HVDCP);
-#endif
 }
 
 static int set_usb_psy_dp_dm(struct smbchg_chip *chip, int state)
@@ -4818,10 +4987,6 @@ static void restore_from_hvdcp_detection(struct smbchg_chip *chip)
 			pr_err("Failed to force 9V HVDCP=%d\n",	rc);
 	}
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_hvdcp3_therm_adjust_stop(chip);
-	chip->somc_params.hvdcp3.hvdcp3_detected = false;
-#endif
 
 	pr_smb(PR_MISC, "Retracting HVDCP vote for ICL\n");
 	rc = vote(chip->usb_icl_votable, HVDCP_ICL_VOTER, false, 0);
@@ -4854,16 +5019,30 @@ static int smbchg_restricted_charging(struct smbchg_chip *chip, bool enable)
 	return rc;
 }
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define REMOVE_DELAY_MS			2000
-#endif
 static void handle_usb_removal(struct smbchg_chip *chip)
 {
 	struct power_supply *parallel_psy = get_parallel_psy(chip);
 	union power_supply_propval pval = {0, };
-	int rc;
 
 	pr_smb(PR_STATUS, "triggered\n");
+	if (!chip->usb_type_redetecting) {
+		qpnp_set_fast_chg_allow(chip, false);
+		set_prop_fast_switch_to_normal_false(chip);
+		pr_info("switch off fastchg\n");
+		usb_sw_gpio_set(0);
+		mcu_en_gpio_set(1);
+
+		chip->chg_done= false;
+		chip->time_out = false;
+		chip->recharge_status = false;
+		chip->usb_enum_status = false;
+		chip->non_std_chg_present = false;
+		chip->boot_usb_present = true;
+		chip->re_trigr_dash_done = 0;
+		qpnp_battery_temp_region_set(chip, BATT_TEMP_INVALID);
+		wake_unlock(&chip->chg_wake_lock);
+		cancel_delayed_work(&chip->non_standard_charger_check_work);
+	}
 	smbchg_aicl_deglitch_wa_check(chip);
 	/* Clear the OV detected status set before */
 	if (chip->usb_ov_det)
@@ -4872,17 +5051,14 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	if (chip->typec_psy)
 		chip->typec_current_ma = 0;
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	chip->somc_params.chg_det.settled_not_hvdcp = false;
-	chip->somc_params.chg_det.sub_type = POWER_SUPPLY_SUB_TYPE_UNKNOWN;
-#endif
 	/* cancel/wait for hvdcp pending work if any */
 	cancel_delayed_work_sync(&chip->hvdcp_det_work);
 	smbchg_relax(chip, PM_DETECT_HVDCP);
 	smbchg_change_usb_supply_type(chip, POWER_SUPPLY_TYPE_UNKNOWN);
 	extcon_set_state_sync(chip->extcon, EXTCON_USB, chip->usb_present);
 	smbchg_request_dpdm(chip, false);
-	schedule_work(&chip->usb_set_online_work);
+	if (!chip->skip_usb_notification)
+		schedule_work(&chip->usb_set_online_work);
 
 	pr_smb(PR_MISC, "setting usb psy health UNKNOWN\n");
 	chip->usb_health = POWER_SUPPLY_HEALTH_UNKNOWN;
@@ -4900,10 +5076,6 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	}
 	chip->parallel.enabled_once = false;
 	chip->vbat_above_headroom = false;
-	rc = smbchg_masked_write(chip, chip->usb_chgpth_base + CMD_IL,
-			ICL_OVERRIDE_BIT, 0);
-	if (rc < 0)
-		pr_err("Couldn't set override rc = %d\n", rc);
 
 	vote(chip->usb_icl_votable, WEAK_CHARGER_ICL_VOTER, false, 0);
 	chip->usb_icl_delta = 0;
@@ -4912,15 +5084,74 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 		HVDCP_SHORT_DEGLITCH_VOTER, false, 0);
 	if (!chip->hvdcp_not_supported)
 		restore_from_hvdcp_detection(chip);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_lrc_check(chip);
-	somc_unplug_wakelock(&chip->somc_params);
-	if (!is_dc_present(chip) && !is_usb_present(chip) &&
-					!chip->somc_params.apsd.rerun_wait_irq)
-		schedule_delayed_work(
-				&chip->somc_params.usb_remove.work,
-				msecs_to_jiffies(REMOVE_DELAY_MS));
-#endif
+	if (!chip->usb_type_redetecting)
+		set_dash_charger_present(false);
+}
+
+static int REDET_DELAY_MS = 5000;
+module_param(REDET_DELAY_MS, int, 0644);
+static bool redet_en = false;
+module_param(redet_en, bool, 0644);
+
+static void smbchg_re_det_chg_type(struct smbchg_chip  *chip)
+{
+	int vbus_mv, rc = 0;
+	bool charger_present;
+	union power_supply_propval pval = {0, };
+
+	pr_err("Re-detect charger type\n");
+	chip->usb_type_redetecting = true;
+	rc = vote(chip->usb_icl_votable,
+			CHG_SUSPEND_WORKAROUND_ICL_VOTER, true, 300);
+	if (rc < 0)
+		pr_err("Couldn't vote for 300mA for suspend wa, going ahead rc=%d\n",
+				rc);
+
+	pr_err("Faking Removal\n");
+	fake_insertion_removal(chip, false);
+	msleep(500);
+	pr_err("Faking Insertion\n");
+	fake_insertion_removal(chip, true);
+
+	rc = vote(chip->usb_icl_votable,
+			CHG_SUSPEND_WORKAROUND_ICL_VOTER, false, 0);
+	if (rc < 0)
+		pr_err("Couldn't vote for 0 for suspend wa, going ahead rc=%d\n",
+				rc);
+	chip->usb_type_redetecting = false;
+	msleep(100);
+
+	vbus_mv = get_prop_charger_voltage_now(chip);
+	charger_present = (vbus_mv > 2500) ? true : false; /* vbus > 2.5v */
+	if (charger_present != chip->usb_online) {
+		chip->usb_online = charger_present;
+		pval.intval = chip->usb_online;
+		rc = power_supply_set_property(chip->usb_psy,
+				POWER_SUPPLY_PROP_ONLINE, &pval);
+		pr_err("redetect done, set usb online = %d\n",chip->usb_online);
+	}
+}
+
+static void smbchg_re_det_work(struct work_struct *work)
+{
+	struct smbchg_chip *chip = container_of(work,
+			struct smbchg_chip,
+			re_det_work.work);
+	enum power_supply_type usb_supply_type;
+	char *usb_type_name = "null";
+
+    if (!chip->usb_enum_status) { /* should add at work actual queueing */
+		smbchg_re_det_chg_type(chip);
+		read_usb_type(chip, &usb_type_name, &usb_supply_type);
+		if (usb_supply_type == POWER_SUPPLY_TYPE_USB_DCP) {
+			schedule_delayed_work(&chip->check_switch_dash_work,
+						msecs_to_jiffies(500));
+		} else {
+			schedule_delayed_work(&chip->non_standard_charger_check_work,
+					msecs_to_jiffies(NON_STANDARD_CHARGER_CHECK_MS));
+		}
+    }
+	chip->redect_charger_type_done = true;
 }
 
 static bool is_usbin_uv_high(struct smbchg_chip *chip)
@@ -4937,52 +5168,33 @@ static bool is_usbin_uv_high(struct smbchg_chip *chip)
 }
 
 #define HVDCP_NOTIFY_MS		2500
+#define DEFAULT_WALL_CHG_MA	1800
 static void handle_usb_insertion(struct smbchg_chip *chip)
 {
 	enum power_supply_type usb_supply_type;
 	int rc;
+	int temp_region;
 	char *usb_type_name = "null";
 
 	pr_smb(PR_STATUS, "triggered\n");
 	/* usb inserted */
 	read_usb_type(chip, &usb_type_name, &usb_supply_type);
+	charger_type = usb_supply_type;
+	if (redet_en && usb_supply_type == POWER_SUPPLY_TYPE_USB) {
+		schedule_delayed_work(&chip->re_det_work,
+				msecs_to_jiffies(REDET_DELAY_MS));
+	}
 	pr_smb(PR_STATUS,
 		"inserted type = %d (%s)", usb_supply_type, usb_type_name);
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	rc = get_usb_type(chip);
-	/* If APSD returned "OTHER". */
-	if (rc == 1) {
-		rc = get_prop_proprietary_charger(chip);
-		if (IS_ERR_VALUE((unsigned long)rc)) {
-			if (rc == -EPROBE_DEFER) {
-				/* change types to notify like as floated. */
-				usb_supply_type = POWER_SUPPLY_TYPE_USB;
-				chip->somc_params.chg_det.sub_type =
-						POWER_SUPPLY_SUB_TYPE_FLOATED;
-			} else if (rc == -ERANGE) {
-				pr_warn("detect OUT OF RANGE of proprietary\n");
-				chip->somc_params.chg_det.sub_type =
-					POWER_SUPPLY_SUB_TYPE_PROPRIETARY;
-			} else {
-				pr_err("Failed to get proprietary prop. rc=%d\n",
-						rc);
-			}
-		} else {
-			chip->somc_params.chg_det.sub_type = rc;
-		}
-	/* If APSD returned "SDP". */
-	} else if (rc == 0) {
-		rc = is_floated_charger(chip);
-		if (IS_ERR_VALUE((unsigned long)rc)) {
-			pr_err("failed to check floated charger rc=%d\n", rc);
-		} else if (rc) {
-			pr_smb(PR_SOMC, "may be a FLOATED charger\n");
-			chip->somc_params.chg_det.sub_type =
-						POWER_SUPPLY_SUB_TYPE_FLOATED;
-		}
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if ((temp_region != BATT_TEMP_COLD)
+		&& (temp_region != BATT_TEMP_HOT)) {
+		smbchg_charging_en(chip, true);
+		wake_lock(&chip->chg_wake_lock);
 	}
-#endif
+	/* set allow read extern fg IIC */
+	set_property_on_fg(chip, POWER_SUPPLY_PROP_SET_ALLOW_READ_EXTERN_FG_IIC, true);
 
 	smbchg_aicl_deglitch_wa_check(chip);
 	if (chip->typec_psy)
@@ -5010,7 +5222,8 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 				: POWER_SUPPLY_HEALTH_GOOD;
 		power_supply_changed(chip->usb_psy);
 	}
-	schedule_work(&chip->usb_set_online_work);
+	if (!chip->skip_usb_notification)
+		schedule_work(&chip->usb_set_online_work);
 
 	if (!chip->hvdcp_not_supported &&
 			(usb_supply_type == POWER_SUPPLY_TYPE_USB_DCP)) {
@@ -5027,6 +5240,19 @@ static void handle_usb_insertion(struct smbchg_chip *chip)
 		rc = enable_irq_wake(chip->aicl_done_irq);
 		chip->enable_aicl_wake = true;
 	}
+	chip->allow_print_log = true;
+	if (!chip->usb_type_redetecting
+			&& is_usb_present(chip)) {
+		if (chip->probe_success) {
+			schedule_delayed_work(&chip->check_switch_dash_work,
+					msecs_to_jiffies(500));
+			if (usb_supply_type == POWER_SUPPLY_TYPE_USB
+				|| usb_supply_type == POWER_SUPPLY_TYPE_USB_CDP) {
+				schedule_delayed_work(&chip->non_standard_charger_check_work,
+						msecs_to_jiffies(NON_STANDARD_CHARGER_CHECK_MS));
+			}
+		}
+	}
 }
 
 void update_usb_status(struct smbchg_chip *chip, bool usb_present, bool force)
@@ -5042,6 +5268,10 @@ void update_usb_status(struct smbchg_chip *chip, bool usb_present, bool force)
 		chip->usb_present = usb_present;
 		handle_usb_insertion(chip);
 	} else if (chip->usb_present && !usb_present) {
+		if (chip->hvdcp_present) {
+			pr_err("HVDCP is removed\n");
+			chip->hvdcp_present = false;
+		}
 		chip->usb_present = usb_present;
 		handle_usb_removal(chip);
 	}
@@ -5169,10 +5399,6 @@ static void increment_aicl_count(struct smbchg_chip *chip)
 			pr_smb(PR_INTERRUPT, "Disable AICL rerun\n");
 			chip->very_weak_charger = true;
 			bad_charger = true;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-			somc_chg_charge_error_event(chip,
-							CHGERR_FREQUENT_AICL);
-#endif
 
 			/*
 			 * Disable AICL rerun since many interrupts were
@@ -5207,10 +5433,6 @@ static void increment_aicl_count(struct smbchg_chip *chip)
 			 */
 			chip->very_weak_charger = true;
 			bad_charger = true;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-			somc_chg_charge_error_event(chip,
-							CHGERR_AICL_SUSPENDED);
-#endif
 		}
 		if (bad_charger) {
 			pr_smb(PR_MISC,
@@ -5288,9 +5510,6 @@ static int fake_insertion_removal(struct smbchg_chip *chip, bool insertion)
 	bool src_detect;
 	bool usbin_uv;
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	pr_smb(PR_SOMC, "re-run APSD, insertion = %d\n", insertion);
-#endif
 
 	if (insertion) {
 		reinit_completion(&chip->src_det_raised);
@@ -5301,23 +5520,12 @@ static int fake_insertion_removal(struct smbchg_chip *chip, bool insertion)
 	}
 
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	if (!chip->somc_params.apsd.rerun_wait_irq) {
-		/* ensure that usbin uv real time status is in the right state */
-		usbin_uv = is_usbin_uv_high(chip);
-		if (usbin_uv != insertion) {
-			pr_err("Skip faking, usbin uv is already %d\n", usbin_uv);
-			return -EINVAL;
-		}
-	}
-#else
 	/* ensure that usbin uv real time status is in the right state */
 	usbin_uv = is_usbin_uv_high(chip);
 	if (usbin_uv != insertion) {
 		pr_err("Skip faking, usbin uv is already %d\n", usbin_uv);
 		return -EINVAL;
 	}
-#endif
 
 	/* ensure that src_detect real time status is in the right state */
 	src_detect = is_src_detect_high(chip);
@@ -5386,9 +5594,6 @@ static int smbchg_prepare_for_pulsing(struct smbchg_chip *chip)
 	int rc = 0;
 	u8 reg;
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_hvdcp3_preparing_set(chip, true);
-#endif
 	/* switch to 5V HVDCP */
 	pr_smb(PR_MISC, "Switch to 5V HVDCP\n");
 	rc = smbchg_sec_masked_write(chip, chip->usb_chgpth_base + CHGPTH_CFG,
@@ -5490,16 +5695,10 @@ static int smbchg_prepare_for_pulsing(struct smbchg_chip *chip)
 	return 0;
 out:
 	chip->hvdcp_3_det_ignore_uv = false;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_hvdcp3_preparing_set(chip, false);
-#endif
 	restore_from_hvdcp_detection(chip);
 	return rc;
 handle_removal:
 	chip->hvdcp_3_det_ignore_uv = false;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_hvdcp3_preparing_set(chip, false);
-#endif
 	update_usb_status(chip, 0, 0);
 	return rc;
 }
@@ -5566,9 +5765,6 @@ static int smbchg_unprepare_for_pulsing(struct smbchg_chip *chip)
 	 */
 	chip->parallel.enabled_once = false;
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_hvdcp3_preparing_set(chip, false);
-#endif
 	/* Enable AICL */
 	pr_smb(PR_MISC, "Enable AICL\n");
 	rc = smbchg_sec_masked_write(chip, chip->usb_chgpth_base + USB_AICL_CFG,
@@ -5605,9 +5801,6 @@ out:
 		pr_err("Couldn't retract HVDCP ICL vote rc=%d\n", rc);
 
 	chip->hvdcp_3_det_ignore_uv = false;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_hvdcp3_preparing_set(chip, false);
-#endif
 	if (!is_src_detect_high(chip)) {
 		pr_smb(PR_MISC, "HVDCP removed\n");
 		update_usb_status(chip, 0, 0);
@@ -5670,14 +5863,6 @@ static int rerun_apsd(struct smbchg_chip *chip)
 			goto out;
 		}
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		/* set scheduler to detect QC2.0 and update ICL for thermal */
-		cancel_delayed_work_sync(&chip->hvdcp_det_work);
-		schedule_delayed_work(&chip->hvdcp_det_work,
-					msecs_to_jiffies(HVDCP_NOTIFY_MS));
-		somc_chg_hvdcp3_therm_adjust_stop(chip);
-		chip->somc_params.hvdcp3.hvdcp3_detected = false;
-#endif
 	} else {
 		pr_smb(PR_STATUS, "Faking Removal\n");
 		rc = fake_insertion_removal(chip, false);
@@ -5734,16 +5919,10 @@ static int smbchg_prepare_for_pulsing_lite(struct smbchg_chip *chip)
 		return rc;
 	}
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_hvdcp3_preparing_set(chip, true);
-#endif
 
 	/* check if HVDCP is already in 5V continuous mode */
 	if (is_hvdcp_5v_cont_mode(chip)) {
 		pr_smb(PR_MISC, "HVDCP by default is in 5V continuous mode\n");
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		somc_chg_hvdcp3_preparing_set(chip, false);
-#endif
 		return 0;
 	}
 
@@ -5805,9 +5984,6 @@ static int smbchg_prepare_for_pulsing_lite(struct smbchg_chip *chip)
 	return 0;
 out:
 	chip->hvdcp_3_det_ignore_uv = false;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_hvdcp3_preparing_set(chip, false);
-#endif
 	restore_from_hvdcp_detection(chip);
 	if (!is_src_detect_high(chip)) {
 		pr_smb(PR_MISC, "HVDCP removed - force removal\n");
@@ -5914,12 +6090,6 @@ static int smbchg_dp_dm(struct smbchg_chip *chip, int val)
 		break;
 	case POWER_SUPPLY_DP_DM_CONFIRMED_HVDCP3:
 		rc = smbchg_hvdcp3_confirmed(chip);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		somc_chg_hvdcp3_preparing_set(chip, false);
-		chip->somc_params.hvdcp3.hvdcp3_detected = true;
-		somc_chg_hvdcp3_therm_adjust_start(chip,
-					HVDCP3_THERM_1ST_DELAY_MS);
-#endif
 		break;
 	case POWER_SUPPLY_DP_DM_DP_PULSE:
 		if (chip->schg_version == QPNP_SCHG)
@@ -5927,39 +6097,11 @@ static int smbchg_dp_dm(struct smbchg_chip *chip, int val)
 					POWER_SUPPLY_DP_DM_DP_PULSE);
 		else
 			rc = smbchg_dp_pulse_lite(chip);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		if (!rc) {
-			chip->pulse_cnt++;
-			chip->somc_params.hvdcp3.thermal_pulse_cnt++;
-		}
-		pr_smb(PR_SOMC, "pulse_cnt = %d, thermal_pulse_cnt=%d\n",
-				chip->pulse_cnt,
-				chip->somc_params.hvdcp3.thermal_pulse_cnt);
-#else
 		if (!rc)
 			chip->pulse_cnt++;
-#endif
 		pr_smb(PR_MISC, "pulse_cnt = %d\n", chip->pulse_cnt);
 		break;
 	case POWER_SUPPLY_DP_DM_DM_PULSE:
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		if (chip->pulse_cnt &&
-		    chip->somc_params.hvdcp3.thermal_pulse_cnt) {
-			if (chip->schg_version == QPNP_SCHG)
-				rc = set_usb_psy_dp_dm(chip,
-						POWER_SUPPLY_DP_DM_DM_PULSE);
-			else
-				rc = smbchg_dm_pulse_lite(chip);
-			if (!rc) {
-				chip->pulse_cnt--;
-				chip->somc_params.hvdcp3.thermal_pulse_cnt--;
-			}
-			pr_smb(PR_SOMC,
-				"pulse_cnt = %d, thermal_pulse_cnt=%d\n",
-				chip->pulse_cnt,
-				chip->somc_params.hvdcp3.thermal_pulse_cnt);
-		}
-#else
 		if (chip->schg_version == QPNP_SCHG)
 			rc = set_usb_psy_dp_dm(chip,
 					POWER_SUPPLY_DP_DM_DM_PULSE);
@@ -5968,7 +6110,6 @@ static int smbchg_dp_dm(struct smbchg_chip *chip, int val)
 		if (!rc && chip->pulse_cnt)
 			chip->pulse_cnt--;
 		pr_smb(PR_MISC, "pulse_cnt = %d\n", chip->pulse_cnt);
-#endif
 		break;
 	case POWER_SUPPLY_DP_DM_HVDCP3_SUPPORTED:
 		chip->hvdcp3_supported = true;
@@ -6002,34 +6143,8 @@ static void update_typec_capability_status(struct smbchg_chip *chip,
 
 	pr_debug("changing ICL from %dma to %dma\n", chip->typec_current_ma,
 			val->intval);
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
 	chip->typec_current_ma = val->intval;
 	smbchg_change_usb_supply_type(chip, chip->usb_supply_type);
-#else
-	mutex_lock(&chip->usb_status_lock);
-	if (chip->typec_current_ma != 0 &&
-			chip->typec_current_ma <= val->intval) {
-		/* Flow chart : C-9 */
-		pr_smb(PR_TYPEC,
-			"Type-C skip to set current max (current=%d req=%d)\n",
-			chip->typec_current_ma, val->intval);
-		mutex_unlock(&chip->usb_status_lock);
-		return;
-	}
-	chip->typec_current_ma = val->intval;
-	if (chip->usb_present) {
-		int current_limit_ma, rc;
-
-		current_limit_ma = somc_chg_get_current_ma(chip,
-							chip->usb_supply_type);
-		pr_smb(PR_TYPEC, "Update mA = %d\n", current_limit_ma);
-		rc = vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
-							current_limit_ma);
-		if (rc < 0)
-			pr_err("Couldn't vote for new USB ICL rc=%d\n", rc);
-	}
-	mutex_unlock(&chip->usb_status_lock);
-#endif
 }
 
 static void update_typec_otg_status(struct smbchg_chip *chip, int mode,
@@ -6066,7 +6181,11 @@ static int smbchg_usb_get_property(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
-		val->intval = chip->usb_current_max;
+		if (chip->usb_icl_votable)
+			val->intval = get_client_vote(chip->usb_icl_votable,
+						PSY_ICL_VOTER) * 1000;
+		else
+			val->intval = 0;
 		break;
 	case POWER_SUPPLY_PROP_PRESENT:
 		val->intval = chip->usb_present;
@@ -6075,10 +6194,8 @@ static int smbchg_usb_get_property(struct power_supply *psy,
 		val->intval = chip->usb_online;
 		break;
 	case POWER_SUPPLY_PROP_TYPE:
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
 		val->intval = chip->usb_psy_d.type;
 		break;
-#endif
 	case POWER_SUPPLY_PROP_REAL_TYPE:
 		val->intval = chip->usb_supply_type;
 		break;
@@ -6091,6 +6208,31 @@ static int smbchg_usb_get_property(struct power_supply *psy,
 	return 0;
 }
 
+static int smbchg_set_sdp_current(struct smbchg_chip *chip, int current_ma)
+{
+	if (chip->usb_supply_type == POWER_SUPPLY_TYPE_USB) {
+		if (current_ma == -ETIMEDOUT) {
+			/* float charger */
+			current_ma = CURRENT_1500_MA;
+			pr_smb(PR_MISC,
+				"Update usb_type to FLOAT current=%dmA\n",
+								current_ma);
+			chip->usb_psy_d.type = POWER_SUPPLY_TYPE_USB_FLOAT;
+		} else {
+			current_ma = current_ma / 1000;
+		}
+		/* Override if type-c charger used */
+		if (chip->typec_current_ma > 500 &&
+				current_ma < chip->typec_current_ma) {
+			current_ma = chip->typec_current_ma;
+		}
+		pr_smb(PR_MISC, "from USB current_ma = %d\n", current_ma);
+		vote(chip->usb_icl_votable, PSY_ICL_VOTER, true, current_ma);
+	}
+
+	return 0;
+}
+
 static int smbchg_usb_set_property(struct power_supply *psy,
 				  enum power_supply_property psp,
 				  const union power_supply_propval *val)
@@ -6100,7 +6242,8 @@ static int smbchg_usb_set_property(struct power_supply *psy,
 	switch (psp) {
 	case POWER_SUPPLY_PROP_SDP_CURRENT_MAX:
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
-		chip->usb_current_max = val->intval;
+		/* the OnePlus logic takes the SDP current from the PSY_ICL vote */
+		smbchg_set_sdp_current(chip, val->intval);
 		break;
 	case POWER_SUPPLY_PROP_ONLINE:
 		chip->usb_online = val->intval;
@@ -6132,6 +6275,8 @@ smbchg_usb_is_writeable(struct power_supply *psy,
 static char *smbchg_usb_supplicants[] = {
 	"battery",
 	"bms",
+/* taokai@bsp add for detecting usb status 2016.03.11 */
+	"bcl",
 };
 
 static enum power_supply_property smbchg_usb_properties[] = {
@@ -6185,6 +6330,11 @@ static enum power_supply_property smbchg_battery_properties[] = {
 	POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
+	POWER_SUPPLY_PROP_CHARGE_NOW,
+	POWER_SUPPLY_PROP_CHG_PROTECT_STATUS,
+	POWER_SUPPLY_PROP_FASTCHG_STATUS,
+	POWER_SUPPLY_PROP_FASTCHG_STARTING,
+	POWER_SUPPLY_PROP_NG_COUNT,
 	POWER_SUPPLY_PROP_RESISTANCE_ID,
 	POWER_SUPPLY_PROP_CHARGE_FULL,
 	POWER_SUPPLY_PROP_SAFETY_TIMER_ENABLE,
@@ -6197,31 +6347,8 @@ static enum power_supply_property smbchg_battery_properties[] = {
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMITED,
 	POWER_SUPPLY_PROP_RERUN_AICL,
 	POWER_SUPPLY_PROP_RESTRICTED_CHARGING,
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	POWER_SUPPLY_PROP_ENABLE_SHUTDOWN_AT_LOW_BATTERY,
-	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
-	POWER_SUPPLY_PROP_CYCLE_COUNT,
-	POWER_SUPPLY_PROP_FV_CFG,
-	POWER_SUPPLY_PROP_FV_CMP_CFG,
-	POWER_SUPPLY_PROP_LRC_ENABLE,
-	POWER_SUPPLY_PROP_LRC_SOCMAX,
-	POWER_SUPPLY_PROP_LRC_SOCMIN,
-	POWER_SUPPLY_PROP_LRC_NOT_STARTUP,
-	POWER_SUPPLY_PROP_BATTERY_TYPE,
-	POWER_SUPPLY_PROP_INT_CLD,
-	POWER_SUPPLY_PROP_SMART_CHARGING_ACTIVATION,
-	POWER_SUPPLY_PROP_SMART_CHARGING_INTERRUPTION,
-	POWER_SUPPLY_PROP_SMART_CHARGING_STATUS,
-	POWER_SUPPLY_PROP_INPUT_CURRENT_STATE,
-	POWER_SUPPLY_PROP_CHGERR_STS,
-#endif
 };
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define VFLOAT_CMP_CFG_REG		0xF5
-#define VFLOAT_CMP_MASK			SMB_MASK(5, 0)
-#define FAKE_CAPACITY_HYSTERISIS	1
-#endif
 
 static int smbchg_battery_set_property(struct power_supply *psy,
 				       enum power_supply_property prop,
@@ -6231,20 +6358,16 @@ static int smbchg_battery_set_property(struct power_supply *psy,
 	struct smbchg_chip *chip = power_supply_get_drvdata(psy);
 
 	switch (prop) {
-#ifdef CONFIG_MACH_SONY_BLANC
-	case POWER_SUPPLY_PROP_STATUS:
-		chip->fake_battery_status = val->intval;
-		power_supply_changed(chip->batt_psy);
-		break;
-#endif
 	case POWER_SUPPLY_PROP_BATTERY_CHARGING_ENABLED:
 		vote(chip->battchg_suspend_votable, BATTCHG_USER_EN_VOTER,
 				!val->intval, 0);
-#ifdef CONFIG_MACH_SONY_BLANC
-		power_supply_changed(chip->batt_psy);
-#endif
 		break;
 	case POWER_SUPPLY_PROP_CHARGING_ENABLED:
+		chip->dash_on = get_prop_fast_chg_started(chip);
+		if (chip->dash_on) {
+			switch_mode_to_normal();
+			qpnp_set_fast_chg_allow(chip, false);
+		}
 		rc = vote(chip->usb_suspend_votable, USER_EN_VOTER,
 				!val->intval, 0);
 		rc = vote(chip->dc_suspend_votable, USER_EN_VOTER,
@@ -6258,18 +6381,10 @@ static int smbchg_battery_set_property(struct power_supply *psy,
 			power_supply_changed(chip->batt_psy);
 		break;
 	case POWER_SUPPLY_PROP_SYSTEM_TEMP_LEVEL:
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		somc_chg_therm_level_set(chip, val->intval);
-#else
 		smbchg_system_temp_level_set(chip, val->intval);
-#endif
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		somc_chg_therm_level_set(chip, val->intval);
-#else
 		smbchg_system_temp_level_set(chip, val->intval);
-#endif
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
 		rc = smbchg_set_fastchg_current_user(chip, val->intval / 1000);
@@ -6305,13 +6420,7 @@ static int smbchg_battery_set_property(struct power_supply *psy,
 		rc = smbchg_dp_dm(chip, val->intval);
 		break;
 	case POWER_SUPPLY_PROP_RERUN_AICL:
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		rc = somc_chg_therm_set_icl(chip);
-		if (rc < 0)
-			pr_err("Couldn't vote thermal ICL rc=%d\n", rc);
-#else
 		smbchg_rerun_aicl(chip);
-#endif
 		break;
 	case POWER_SUPPLY_PROP_RESTRICTED_CHARGING:
 		rc = smbchg_restricted_charging(chip, val->intval);
@@ -6321,76 +6430,28 @@ static int smbchg_battery_set_property(struct power_supply *psy,
 			update_typec_capability_status(chip, val);
 		break;
 	case POWER_SUPPLY_PROP_TYPEC_MODE:
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		chip->typec_received_mode = val->intval;
-#endif
 		if (chip->typec_psy)
 			update_typec_otg_status(chip, val->intval, false);
 		break;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	case POWER_SUPPLY_PROP_ENABLE_SHUTDOWN_AT_LOW_BATTERY:
-		chip->somc_params.low_batt.shutdown_enabled =
-			(bool)val->intval;
+	case POWER_SUPPLY_PROP_CHECK_USB_UNPLUG:
+		if (chip->usb_online && !chip->dash_present)
+			update_dash_unplug_status();
 		break;
-	case POWER_SUPPLY_PROP_FV_CFG:
-		chip->vfloat_mv = val->intval;
-		rc = smbchg_float_voltage_set(chip, chip->vfloat_mv);
-		if (rc < 0)
-			dev_err(chip->dev,
-				"Couldn't set float voltage rc = %d\n", rc);
+	case POWER_SUPPLY_PROP_SWITCH_DASH:
+		schedule_delayed_work(&chip->check_switch_dash_work,
+					msecs_to_jiffies(100));
 		break;
-	case POWER_SUPPLY_PROP_FV_CMP_CFG:
-		chip->somc_params.fv_cfg.fv_cmp_cfg = val->intval;
-		rc = smbchg_sec_masked_write(chip,
-				chip->chgr_base + VFLOAT_CMP_CFG_REG,
-			VFLOAT_CMP_MASK, chip->somc_params.fv_cfg.fv_cmp_cfg);
-		if (rc < 0)
-			dev_err(chip->dev,
-				"Couldn't set vfloat compensation rc=%d\n", rc);
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_MAX:
+		pr_info("set iusb %d mA \n",val->intval / 1000);
+		rc = vote(chip->usb_icl_votable, PSY_ICL_VOTER, true,
+			val->intval / 1000);
 		break;
-	case POWER_SUPPLY_PROP_LRC_ENABLE:
-		chip->somc_params.lrc.enabled = val->intval;
-		somc_chg_lrc_check(chip);
-		break;
-	case POWER_SUPPLY_PROP_LRC_SOCMAX:
-		chip->somc_params.lrc.socmax = (int)val->intval;
-		break;
-	case POWER_SUPPLY_PROP_LRC_SOCMIN:
-		chip->somc_params.lrc.socmin = (int)val->intval;
-		break;
-	case POWER_SUPPLY_PROP_LRC_NOT_STARTUP:
-		chip->somc_params.lrc.fake_capacity = (int)val->intval;
-		if (chip->somc_params.lrc.fake_capacity)
-			chip->somc_params.lrc.hysterisis =
-			FAKE_CAPACITY_HYSTERISIS;
-		break;
-	case POWER_SUPPLY_PROP_MAX_CHARGE_CURRENT:
-		rc = somc_set_fastchg_current_qns(chip, val->intval / 1000);
-		break;
-	case POWER_SUPPLY_PROP_INT_CLD:
-		chip->somc_params.daemon.int_cld = (int)val->intval;
-		if (chip->somc_params.daemon.int_cld)
-			power_supply_changed(chip->batt_psy);
-		break;
-	case POWER_SUPPLY_PROP_SMART_CHARGING_ACTIVATION:
-		if (val->intval) {
-			pr_smb(PR_SOMC, "Smart Charging was activated.\n");
-			chip->somc_params.smart.enabled = true;
-		}
-		break;
-	case POWER_SUPPLY_PROP_SMART_CHARGING_INTERRUPTION:
-		if (chip->somc_params.smart.enabled) {
-			chip->somc_params.smart.suspended = (bool)val->intval;
-			rc = somc_chg_smart_set_suspend(chip);
+	case POWER_SUPPLY_PROP_ALLOW_HVDCP3:
+		if (chip->allow_hvdcp3_detection != val->intval) {
+			chip->allow_hvdcp3_detection = !!val->intval;
 			power_supply_changed(chip->batt_psy);
 		}
 		break;
-	case POWER_SUPPLY_PROP_USB_OTG:
-		rc = somc_chg_usbid_stop_id_polling_host_function(
-							&chip->usb_params,
-							val->intval);
-		break;
-#endif
 	default:
 		return -EINVAL;
 	}
@@ -6414,6 +6475,8 @@ static int smbchg_battery_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_DP_DM:
 	case POWER_SUPPLY_PROP_RERUN_AICL:
 	case POWER_SUPPLY_PROP_RESTRICTED_CHARGING:
+	case POWER_SUPPLY_PROP_ALLOW_HVDCP3:
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_MAX:
 		rc = 1;
 		break;
 	default:
@@ -6428,20 +6491,11 @@ static int smbchg_battery_get_property(struct power_supply *psy,
 				       union power_supply_propval *val)
 {
 	struct smbchg_chip *chip = power_supply_get_drvdata(psy);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	static int pre_status = -1;
-#endif
 
 
 	switch (prop) {
 	case POWER_SUPPLY_PROP_STATUS:
-		val->intval = get_prop_batt_status(chip);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		if (pre_status != val->intval) {
-			smbchg_charging_status_change(chip);
-			pre_status = val->intval;
-		}
-#endif
+		val->intval = get_batt_status(chip);
 		break;
 	case POWER_SUPPLY_PROP_PRESENT:
 		val->intval = get_prop_batt_present(chip);
@@ -6498,20 +6552,32 @@ static int smbchg_battery_get_property(struct power_supply *psy,
 		val->intval = get_prop_batt_capacity(chip);
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
-		val->intval = get_prop_batt_current_now(chip);
+		/* the FG reports discharge as positive, Android expects charge */
+		val->intval = -get_prop_batt_current_now(chip);
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		val->intval = get_prop_batt_voltage_now(chip);
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_NOW:
+		val->intval = get_prop_charger_voltage_now(chip);
+		break;
+	case POWER_SUPPLY_PROP_CHG_PROTECT_STATUS:
+		val->intval = get_prop_chg_protect_status(chip);
+		break;
+	case POWER_SUPPLY_PROP_FASTCHG_STATUS:
+		val->intval = get_prop_fastchg_status(chip);
+		break;
+	case POWER_SUPPLY_PROP_FASTCHG_STARTING:
+		val->intval = qpnp_get_fast_chg_ing(chip);
+		break;
+	case POWER_SUPPLY_PROP_NG_COUNT:
+		val->intval = qpnp_get_ng_count(chip);
 		break;
 	case POWER_SUPPLY_PROP_RESISTANCE_ID:
 		val->intval = get_prop_batt_resistance_id(chip);
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_FULL:
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		val->intval = somc_chg_get_prop_batt_charge_full(chip);
-#else
 		val->intval = get_prop_batt_full_charge(chip);
-#endif
 		break;
 	case POWER_SUPPLY_PROP_TEMP:
 		val->intval = get_prop_batt_temp(chip);
@@ -6540,55 +6606,6 @@ static int smbchg_battery_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_NOW:
 		val->intval = smbchg_get_iusb(chip);
 		break;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	case POWER_SUPPLY_PROP_ENABLE_SHUTDOWN_AT_LOW_BATTERY:
-		val->intval =
-			chip->somc_params.low_batt.shutdown_enabled;
-		break;
-	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
-		val->intval = somc_chg_get_prop_batt_charge_full_design(chip);
-		break;
-	case POWER_SUPPLY_PROP_CYCLE_COUNT:
-		val->intval = somc_chg_get_prop_batt_cycle_count(chip);
-		break;
-	case POWER_SUPPLY_PROP_FV_CFG:
-		val->intval = smbchg_float_voltage_get(chip);
-		break;
-	case POWER_SUPPLY_PROP_FV_CMP_CFG:
-		val->intval = somc_chg_get_fv_cmp_cfg(chip);
-		break;
-	case POWER_SUPPLY_PROP_LRC_ENABLE:
-		val->intval = chip->somc_params.lrc.enabled;
-		break;
-	case POWER_SUPPLY_PROP_LRC_SOCMAX:
-		val->intval = chip->somc_params.lrc.socmax;
-		break;
-	case POWER_SUPPLY_PROP_LRC_SOCMIN:
-		val->intval = chip->somc_params.lrc.socmin;
-		break;
-	case POWER_SUPPLY_PROP_LRC_NOT_STARTUP:
-		val->intval = chip->somc_params.lrc.fake_capacity;
-		break;
-	case POWER_SUPPLY_PROP_BATTERY_TYPE:
-		val->strval = somc_chg_get_prop_battery_type(chip);
-		break;
-	case POWER_SUPPLY_PROP_INT_CLD:
-		val->intval = chip->somc_params.daemon.int_cld;
-		break;
-	case POWER_SUPPLY_PROP_SMART_CHARGING_ACTIVATION:
-		val->intval = chip->somc_params.smart.enabled;
-		break;
-	case POWER_SUPPLY_PROP_SMART_CHARGING_INTERRUPTION:
-	case POWER_SUPPLY_PROP_SMART_CHARGING_STATUS:
-		val->intval = chip->somc_params.smart.suspended;
-		break;
-	case POWER_SUPPLY_PROP_INPUT_CURRENT_STATE:
-		val->intval = chip->somc_params.input_current.input_current_ave;
-		break;
-	case POWER_SUPPLY_PROP_CHGERR_STS:
-		val->intval = chip->somc_params.charge_error.status;
-		break;
-#endif
 	default:
 		return -EINVAL;
 	}
@@ -6701,9 +6718,6 @@ static irqreturn_t batt_hot_handler(int irq, void *_chip)
 	smbchg_charging_status_change(chip);
 	set_property_on_fg(chip, POWER_SUPPLY_PROP_HEALTH,
 			get_prop_batt_health(chip));
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_temp_status_transition(&chip->somc_params, reg);
-#endif
 	return IRQ_HANDLED;
 }
 
@@ -6721,9 +6735,6 @@ static irqreturn_t batt_cold_handler(int irq, void *_chip)
 	smbchg_charging_status_change(chip);
 	set_property_on_fg(chip, POWER_SUPPLY_PROP_HEALTH,
 			get_prop_batt_health(chip));
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_temp_status_transition(&chip->somc_params, reg);
-#endif
 	return IRQ_HANDLED;
 }
 
@@ -6740,9 +6751,6 @@ static irqreturn_t batt_warm_handler(int irq, void *_chip)
 		power_supply_changed(chip->batt_psy);
 	set_property_on_fg(chip, POWER_SUPPLY_PROP_HEALTH,
 			get_prop_batt_health(chip));
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_temp_status_transition(&chip->somc_params, reg);
-#endif
 	return IRQ_HANDLED;
 }
 
@@ -6759,9 +6767,6 @@ static irqreturn_t batt_cool_handler(int irq, void *_chip)
 		power_supply_changed(chip->batt_psy);
 	set_property_on_fg(chip, POWER_SUPPLY_PROP_HEALTH,
 			get_prop_batt_health(chip));
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_temp_status_transition(&chip->somc_params, reg);
-#endif
 	return IRQ_HANDLED;
 }
 
@@ -6838,22 +6843,41 @@ static irqreturn_t chg_hot_handler(int irq, void *_chip)
 static irqreturn_t chg_term_handler(int irq, void *_chip)
 {
 	struct smbchg_chip *chip = _chip;
+	int rc;
+	u8 reg = 0;
+	bool terminated = false;
 
-	pr_smb(PR_INTERRUPT, "tcc triggered\n");
+	rc = smbchg_read(chip, &reg, chip->chgr_base + RT_STS, 1);
+	if (rc) {
+		dev_err(chip->dev, "Error reading RT_STS rc= %d\n", rc);
+	} else {
+		terminated = !!(reg & BAT_TCC_REACHED_BIT);
+		pr_smb(PR_INTERRUPT, "triggered: 0x%02x\n", reg);
+	}
 	/*
-	 * Charge termination is a pulse and not level triggered. That means,
-	 * TCC bit in RT_STS can get cleared by the time this interrupt is
-	 * handled. Instead of relying on that to determine whether the
-	 * charge termination had happened, we've to simply notify the FG
-	 * about this as long as the interrupt is handled.
+	 * If charging has not actually terminated, then this means that
+	 * either this is a manual call to chg_term_handler during
+	 * determine_initial_status(), or the charger has instantly restarted
+	 * charging.
+	 *
+	 * In either case, do not do the usual status updates here. If there
+	 * is something that needs to be updated, the recharge handler will
+	 * handle it.
 	 */
-	set_property_on_fg(chip, POWER_SUPPLY_PROP_CHARGE_DONE, 1);
-
-	smbchg_parallel_usb_check_ok(chip);
-	if (chip->batt_psy)
-		power_supply_changed(chip->batt_psy);
-	smbchg_charging_status_change(chip);
-
+	if (terminated) {
+		smbchg_parallel_usb_check_ok(chip);
+		if (chip->batt_psy)
+			power_supply_changed(chip->batt_psy);
+		smbchg_charging_status_change(chip);
+		set_property_on_fg(chip, POWER_SUPPLY_PROP_CHARGE_DONE, 1);
+		/* charge done, disable charge in software also */
+		chip->chg_done = true;
+		pr_err("chg_term_handler: chip->chg_done:temp:%d,soc_calib:%d,VOLT:%d,current:%d\n",
+			get_prop_batt_temp(chip), get_prop_batt_capacity(chip),
+			get_prop_batt_voltage_now(chip) / 1000,
+			get_prop_batt_current_now(chip) / 1000);
+		smbchg_charging_en(chip, false);
+	}
 	return IRQ_HANDLED;
 }
 
@@ -6929,14 +6953,6 @@ static irqreturn_t dcin_uv_handler(int irq, void *_chip)
 			chip->dc_present, dc_present);
 
 	if (chip->dc_present != dc_present) {
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		if (!dc_present)
-			somc_unplug_wakelock(&chip->somc_params);
-		if (!dc_present && !is_usb_present(chip))
-			schedule_delayed_work(
-				&chip->somc_params.usb_remove.work,
-				msecs_to_jiffies(REMOVE_DELAY_MS));
-#endif
 		/* dc changed */
 		chip->dc_present = dc_present;
 		if (chip->dc_psy_type != -EINVAL && chip->batt_psy)
@@ -6969,9 +6985,6 @@ static irqreturn_t usbin_ov_handler(int irq, void *_chip)
 	/* OV condition is detected. Notify it to USB psy */
 	if (reg & USBIN_OV_BIT) {
 		chip->usb_ov_det = true;
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		somc_chg_charge_error_event(chip, CHGERR_USBIN_OV);
-#endif
 		pr_smb(PR_MISC, "setting usb psy health OV\n");
 		chip->usb_health = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
 		power_supply_changed(chip->usb_psy);
@@ -7000,6 +7013,14 @@ static irqreturn_t usbin_uv_handler(int irq, void *_chip)
 	int rc;
 	u8 reg;
 
+/* Yangfb modified to avoid wrong usb unplug detect when fastchg started in power off charge */
+	pr_info("triggered\n");
+	chip->dash_on = get_prop_fast_chg_started(chip);
+	if (chip->dash_on || usb_switched) {
+		if (usb_switched)
+			usb_switched = false;
+		return IRQ_HANDLED;
+	}
 	rc = smbchg_read(chip, &reg, chip->usb_chgpth_base + RT_STS, 1);
 	if (rc) {
 		pr_err("could not read rt sts: %d", rc);
@@ -7033,27 +7054,8 @@ static irqreturn_t usbin_uv_handler(int irq, void *_chip)
 	if (chip->hvdcp_3_det_ignore_uv)
 		goto out;
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	if (!chip->somc_params.apsd.rerun_wait_irq) {
-		if (reg & USBIN_UV_BIT)
-			somc_chg_set_last_uv_time(chip);
-		else
-			somc_chg_check_short_uv(chip);
-	}
-
-	if (!chip->usb_present) {
-		union power_supply_propval prop = {0, };
-		prop.intval =
-			(!(reg & USBIN_UV_BIT) && !(reg & USBIN_SRC_DET_BIT));
-		power_supply_set_property(chip->usb_psy,
-					POWER_SUPPLY_PROP_USBIN_DET, &prop);
-	}
-#endif
 
 	if ((reg & USBIN_UV_BIT) && (reg & USBIN_SRC_DET_BIT)) {
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		somc_chg_apsd_rerun_check(chip);
-#endif
 		pr_smb(PR_STATUS, "Very weak charger detected\n");
 		chip->very_weak_charger = true;
 		rc = smbchg_read(chip, &reg,
@@ -7124,21 +7126,6 @@ static irqreturn_t src_detect_handler(int irq, void *_chip)
 	if (chip->hvdcp_3_det_ignore_uv)
 		goto out;
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	if (!src_detect) {
-		union power_supply_propval prop = {0, };
-
-		power_supply_set_property(chip->usb_psy,
-					POWER_SUPPLY_PROP_USBIN_DET, &prop);
-	}
-
-	if (!chip->somc_params.apsd.rerun_wait_irq) {
-		if (!src_detect)
-			somc_chg_start_charge_error_status_resetting(chip);
-		else
-			somc_chg_cancel_charge_error_status_resetting(chip);
-	}
-#endif
 
 	/*
 	 * When VBAT is above the AICL threshold (4.25V) - 180mV (4.07V),
@@ -7164,13 +7151,9 @@ static irqreturn_t src_detect_handler(int irq, void *_chip)
 		pr_err("could not enable charger: %d\n", rc);
 
 	if (src_detect) {
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		if (!chip->usb_present && usb_present)
-			somc_chg_input_current_worker_start(chip);
-#endif
-		update_usb_status(chip, usb_present, 0);
+		update_usb_status(chip, usb_present, true);
 	} else {
-		update_usb_status(chip, 0, false);
+		update_usb_status(chip, 0, true);
 		chip->aicl_irq_count = 0;
 	}
 out:
@@ -7192,9 +7175,6 @@ static irqreturn_t otg_oc_handler(int irq, void *_chip)
 
 	if (chip->schg_version == QPNP_SCHG_LITE) {
 		pr_warn("OTG OC triggered - OTG disabled\n");
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		somc_usb_otg_regulator_ocp_notify(chip);
-#endif
 		return IRQ_HANDLED;
 	}
 
@@ -7218,13 +7198,6 @@ static irqreturn_t otg_oc_handler(int irq, void *_chip)
 		if (rc)
 			pr_err("Failed to reset OTG OC state rc=%d\n", rc);
 		chip->otg_enable_time = ktime_get();
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	} else {
-		dev_err(chip->dev,
-				"OCP triggered %d times; no further retries\n",
-							chip->otg_retries);
-		somc_usb_otg_regulator_ocp_notify(chip);
-#endif
 	}
 	return IRQ_HANDLED;
 }
@@ -7305,44 +7278,26 @@ static int determine_initial_status(struct smbchg_chip *chip)
 	batt_warm_handler(0, chip);
 	batt_cool_handler(0, chip);
 	batt_cold_handler(0, chip);
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
+	chg_term_handler(0, chip);
 	if (chip->typec_psy) {
 		get_property_from_typec(chip, POWER_SUPPLY_PROP_TYPE, &type);
 		update_typec_otg_status(chip, type.intval, true);
 	} else {
 		usbid_change_handler(0, chip);
 	}
-#endif
 
 	chip->usb_present = is_usb_present(chip);
 	chip->dc_present = is_dc_present(chip);
 
 	if (chip->usb_present) {
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		union power_supply_propval prop = {chip->usb_present, };
-		power_supply_set_property(chip->usb_psy,
-					POWER_SUPPLY_PROP_USBIN_DET, &prop);
-#endif
 
 		pr_smb(PR_MISC, "setting usb dp=f dm=f\n");
 		smbchg_request_dpdm(chip, true);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		msleep(WAIT_TO_READ_DPDM_AT_PROBE_MS);
-#endif
 		handle_usb_insertion(chip);
 	} else {
 		handle_usb_removal(chip);
 	}
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	if (chip->typec_psy) {
-		get_property_from_typec(chip, POWER_SUPPLY_PROP_TYPE, &type);
-		chip->typec_received_mode = type.intval;
-		update_typec_otg_status(chip, type.intval, true);
-	} else {
-		usbid_change_handler(0, chip);
-	}
-#endif
 
 	return 0;
 }
@@ -7488,11 +7443,6 @@ static void batt_ov_wa_check(struct smbchg_chip *chip)
 }
 
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define VFLOAT_CCMP_CFG_REG		0xFA
-#define VFLOAT_CCMP_SL_FV_COMP_MASK	SMB_MASK(3, 0)
-#define VFLOAT_CCMP_HOT_SL_FV_COMP	0x08
-#endif
 
 static int smbchg_hw_init(struct smbchg_chip *chip)
 {
@@ -7512,21 +7462,26 @@ static int smbchg_hw_init(struct smbchg_chip *chip)
 
 	/* Setup 9V HVDCP */
 	if (chip->hvdcp_not_supported) {
-		rc = vote(chip->hvdcp_enable_votable, HVDCP_PMIC_VOTER,
-				true, 0);
+		pr_info("enable APSD\n");
+		rc = smbchg_sec_masked_write(chip,
+				chip->usb_chgpth_base + APSD_CFG,
+				AUTO_SRC_DETECT_EN_BIT, AUTO_SRC_DETECT_EN_BIT);
 		if (rc < 0) {
 			dev_err(chip->dev, "Couldn't disable HVDCP rc=%d\n",
 					rc);
 			return rc;
 		}
-	} else {
-		rc = vote(chip->hvdcp_enable_votable, HVDCP_PMIC_VOTER,
-				true, 1);
+
+		pr_info("disabe HVDCP\n");
+		rc = smbchg_sec_masked_write(chip,
+				chip->usb_chgpth_base + CHGPTH_CFG,
+				HVDCP_EN_BIT, 0);
 		if (rc < 0) {
-			dev_err(chip->dev, "Couldn't enable HVDCP rc=%d\n",
+			pr_err("Couldn't set hvdcp config in chgpath_chg rc=%d\n",
 					rc);
 			return rc;
 		}
+	} else {
 		rc = smbchg_sec_masked_write(chip,
 				chip->usb_chgpth_base + CHGPTH_CFG,
 				HVDCP_ADAPTER_SEL_MASK, HVDCP_9V);
@@ -7848,7 +7803,7 @@ static int smbchg_hw_init(struct smbchg_chip *chip)
 	}
 
 	rc = vote(chip->fcc_votable, BATT_TYPE_FCC_VOTER, true,
-			chip->cfg_fastchg_current_ma);
+			500);
 	if (rc < 0) {
 		dev_err(chip->dev, "Couldn't vote fastchg ma rc = %d\n", rc);
 		return rc;
@@ -7908,18 +7863,6 @@ static int smbchg_hw_init(struct smbchg_chip *chip)
 		pr_err("Couldn't write to MISC_TRIM_OPTIONS_15_8 rc=%d\n",
 			rc);
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	/* Enable vfloat compensation at warm status */
-	rc = smbchg_sec_masked_write(chip,
-		chip->chgr_base + VFLOAT_CCMP_CFG_REG,
-		VFLOAT_CCMP_SL_FV_COMP_MASK,
-		VFLOAT_CCMP_HOT_SL_FV_COMP);
-	if (rc < 0) {
-		dev_err(chip->dev,
-			"Couldn't set temp vfloat comp rc=%d\n", rc);
-		return rc;
-	}
-#endif
 
 	return rc;
 }
@@ -7964,6 +7907,62 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 		dev_err(chip->dev, "device tree info. missing\n");
 		return -EINVAL;
 	}
+
+	/* read ibatmax setting for different temp regions */
+	OF_PROP_READ(chip, chip->ibatmax[BATT_TEMP_LITTLE_COLD],
+			"ibatmax-little-cold-ma", rc, 1);
+	OF_PROP_READ(chip, chip->ibatmax[BATT_TEMP_COOL],
+			"ibatmax-cool-ma", rc, 1);
+	OF_PROP_READ(chip, chip->ibatmax[BATT_TEMP_LITTLE_COOL],
+			"ibatmax-little-cool-ma", rc, 1);
+	OF_PROP_READ(chip, chip->ibatmax[BATT_TEMP_PRE_NORMAL],
+			"ibatmax-pre-normal-ma", rc, 1);
+	OF_PROP_READ(chip, chip->ibatmax[BATT_TEMP_NORMAL],
+			"ibatmax-normal-ma", rc, 1);
+	OF_PROP_READ(chip, chip->ibatmax[BATT_TEMP_WARM],
+			"ibatmax-warm-ma", rc, 1);
+	/* read vbatmax setting for different temp regions */
+	OF_PROP_READ(chip, chip->vbatmax[BATT_TEMP_LITTLE_COLD],
+			"vbatmax-little-cold-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatmax[BATT_TEMP_COOL],
+			"vbatmax-cool-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatmax[BATT_TEMP_LITTLE_COOL],
+			"vbatmax-little-cool-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatmax[BATT_TEMP_PRE_NORMAL],
+			"vbatmax-pre-normal-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatmax[BATT_TEMP_NORMAL],
+			"vbatmax-normal-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatmax[BATT_TEMP_WARM],
+			"vbatmax-warm-mv", rc, 1);
+	/* read vbatdet setting for different temp regions */
+	OF_PROP_READ(chip, chip->vbatdet[BATT_TEMP_LITTLE_COLD],
+			"vbatdet-little-cold-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatdet[BATT_TEMP_COOL],
+			"vbatdet-cool-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatdet[BATT_TEMP_LITTLE_COOL],
+			"vbatdet-little-cool-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatdet[BATT_TEMP_PRE_NORMAL],
+			"vbatdet-pre-normal-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatdet[BATT_TEMP_NORMAL],
+			"vbatdet-normal-mv", rc, 1);
+	OF_PROP_READ(chip, chip->vbatdet[BATT_TEMP_WARM],
+			"vbatdet-warm-mv", rc, 1);
+	/* read temp region setting*/
+	OF_PROP_READ(chip, chip->BATT_TEMP_T0,
+			"cold-bat-decidegc", rc, 1);
+	chip->BATT_TEMP_T0 = 0 - chip->BATT_TEMP_T0;
+	OF_PROP_READ(chip, chip->BATT_TEMP_T1,
+			"little-cold-bat-decidegc", rc, 1);
+	OF_PROP_READ(chip, chip->BATT_TEMP_T2,
+			"cool-bat-decidegc", rc, 1);
+	OF_PROP_READ(chip, chip->BATT_TEMP_T3,
+			"little-cool-bat-decidegc", rc, 1);
+	OF_PROP_READ(chip, chip->BATT_TEMP_T4,
+			"pre-normal-bat-decidegc", rc, 1);
+	OF_PROP_READ(chip, chip->BATT_TEMP_T5,
+			"warm-bat-decidegc", rc, 1);
+	OF_PROP_READ(chip, chip->BATT_TEMP_T6,
+			"hot-bat-decidegc", rc, 1);
 
 	/* read optional u32 properties */
 	OF_PROP_READ(chip, ocp_thresh,
@@ -8110,7 +8109,6 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 	chip->cfg_chg_led_support =
 		of_property_read_bool(node, "qcom,chg-led-support");
 
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
 	if (of_find_property(node, "qcom,thermal-mitigation",
 					&chip->thermal_levels)) {
 		chip->thermal_mitigation = devm_kzalloc(chip->dev,
@@ -8132,7 +8130,6 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 			return rc;
 		}
 	}
-#endif
 
 	chip->skip_usb_notification
 		= of_property_read_bool(node,
@@ -8140,11 +8137,8 @@ static int smb_parse_dt(struct smbchg_chip *chip)
 
 	chip->otg_pinctrl = of_property_read_bool(node, "qcom,otg-pinctrl");
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	rc = somc_chg_smb_parse_dt(chip, node);
-	if (rc)
-		return rc;
-#endif
+	chip->cfg_override_usb_current = of_property_read_bool(node,
+				"qcom,override-usb-current");
 
 	return 0;
 }
@@ -8509,6 +8503,991 @@ static void dump_regs(struct smbchg_chip *chip)
 		dump_reg(chip, chip->misc_base + addr, "MISC CFG");
 }
 
+static temp_region_type qpnp_battery_temp_region_get(struct smbchg_chip *chip)
+{
+	return chip->mBattTempRegion;
+}
+
+static void qpnp_battery_temp_region_set(struct smbchg_chip *chip,
+		temp_region_type batt_temp_region)
+{
+	chip->mBattTempRegion = batt_temp_region;
+	pr_info("set temp_region = %d\n", chip->mBattTempRegion);
+}
+
+int get_charging_status(void)
+{
+	if (!g_chip)
+		return POWER_SUPPLY_STATUS_DISCHARGING;
+	return get_prop_batt_status(g_chip);
+}
+
+int fuelgauge_battery_temp_region_get(void)
+{
+	if (!g_chip)
+		return BATT_TEMP_NORMAL;
+	return qpnp_battery_temp_region_get(g_chip);
+}
+
+static int set_prop_batt_health(struct smbchg_chip *chip, int batt_health)
+{
+	chip->batt_health = batt_health;
+	return 0;
+}
+
+static void qpnp_check_charge_timeout(struct smbchg_chip *chip)
+{
+	static int batt_status, count = 0;
+
+	if (chip->chg_done)
+		return;
+
+	batt_status = get_prop_batt_status(chip);
+	if (is_usb_present(chip) | is_dc_present(chip)
+			&& batt_status == POWER_SUPPLY_STATUS_CHARGING)
+		count++;
+	else
+		count = 0;
+
+	if (count > CHG_TIMEOUT_COUNT) {
+		pr_err("chg timeout! stop chaging now\n");
+		smbchg_charging_en(chip, false);
+		chip->time_out = true;
+	}
+}
+
+static enum chg_battery_status_type qpnp_battery_status_get(struct smbchg_chip *chip)
+{
+	return chip->battery_status;
+}
+
+static void qpnp_battery_status_set(struct smbchg_chip *chip,
+		enum chg_battery_status_type battery_status)
+{
+	chip->battery_status = battery_status;
+}
+
+static int qpnp_handle_battery_uovp(struct smbchg_chip *chip)
+{
+	pr_info("vbat is over voltage, stop charging\n");
+	set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_OVERVOLTAGE);
+	smbchg_charging_en(chip, false);
+	return 0;
+}
+
+static int qpnp_handle_battery_restore_from_uovp(struct smbchg_chip *chip)
+{
+	pr_info("vbat is back to normal, start charging\n");
+	/* restore charging form battery ovp */
+	smbchg_charging_en(chip, true);
+	set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_GOOD);
+
+	return 0;
+}
+
+static void qpnp_check_battery_uovp(struct smbchg_chip *chip)
+{
+	int vbat_mv = 0;
+	enum chg_battery_status_type battery_status_pre;
+
+	if (!(is_usb_present(chip) | is_dc_present(chip)))
+		return;
+
+	battery_status_pre = qpnp_battery_status_get(chip);
+	vbat_mv = get_prop_batt_voltage_now(chip) / 1000;
+	pr_debug("bat vol:%d\n", vbat_mv);
+	if (vbat_mv > BATT_SOFT_OVP_MV) {
+		if (battery_status_pre == BATT_STATUS_GOOD) {
+			pr_err("BATTERY_SOFT_OVP_VOLTAGE\n");
+			qpnp_battery_status_set(chip, BATT_STATUS_BAD);
+			qpnp_handle_battery_uovp(chip);
+		}
+	}
+	else {
+		if (battery_status_pre == BATT_STATUS_BAD) {
+			pr_err("battery_restore_from_uovp\n");
+			qpnp_battery_status_set(chip, BATT_STATUS_GOOD);
+			qpnp_handle_battery_restore_from_uovp(chip);
+			smbchg_rerun_aicl(chip);
+		}
+	}
+
+	return;
+}
+
+static void qpnp_check_charger_uovp(struct smbchg_chip *chip)
+{
+	int vchg_mv = CHG_VOLTAGE_NORMAL;
+	bool charger_present;
+	static int over_volt_count = 0, not_over_volt_count = 0;
+	static bool uovp_satus, pre_uovp_satus;
+	int detect_time = 3; /* 3 x 6s = 18s */
+
+	charger_present = is_usb_present(chip) | is_dc_present(chip);
+	if (!charger_present || chip->hvdcp_present)
+		return;
+
+	vchg_mv = get_prop_charger_voltage_now(chip);
+	pr_debug("charger_voltage=%d charger_ovp=%d\n", vchg_mv, chip->chg_ovp);
+
+	if (!chip->chg_ovp) {
+		if (vchg_mv > CHG_SOFT_OVP_MV || vchg_mv <= CHG_SOFT_UVP_MV) {
+			pr_err("charger is over voltage, count=%d\n", over_volt_count);
+			uovp_satus = true;
+			if (pre_uovp_satus)
+				over_volt_count++;
+			else
+				over_volt_count = 0;
+
+			pr_err("uovp_satus=%d, pre_uovp_satus=%d, over_volt_count=%d\n",
+					uovp_satus, pre_uovp_satus, over_volt_count);
+			if (detect_time <= over_volt_count) {
+				/* vchg continuous higher than 5.8v */
+				pr_err("charger is over voltage, stop charging\n");
+				smbchg_charging_en(chip, false);
+				chip->chg_ovp = true;
+			}
+		}
+	} else {
+		if (vchg_mv < CHG_SOFT_OVP_MV - 100
+				&& vchg_mv > CHG_SOFT_UVP_MV + 100) {
+			uovp_satus = false;
+			if (!pre_uovp_satus)
+				not_over_volt_count++;
+			else
+				not_over_volt_count = 0;
+
+			pr_err("uovp_satus=%d, pre_uovp_satus=%d,not_over_volt_count=%d\n",
+					uovp_satus, pre_uovp_satus, not_over_volt_count);
+			if (detect_time <= not_over_volt_count) {
+				/* vchg continuous lower than 5.7v */
+				pr_err("charger voltage is back to normal\n");
+				smbchg_charging_en(chip, true);
+				chip->chg_ovp = false;
+				qpnp_check_battery_temp(chip);
+				smbchg_rerun_aicl(chip);
+			}
+		}
+	}
+	pre_uovp_satus = uovp_satus;
+	return;
+}
+
+void set_chg_ibat_vbat_max(struct smbchg_chip *chip, int ibat, int vfloat )
+{
+	pr_info("vote ibatmax = %d and set vbatmax = %d\n",
+			ibat, vfloat);
+
+	vote(chip->fcc_votable, BATT_TYPE_FCC_VOTER, true, ibat);
+	smbchg_float_voltage_set(chip, vfloat);
+	/* set cc to cv 100mv lower than vfloat */
+	set_property_on_fg(chip, POWER_SUPPLY_PROP_CC_TO_CV_POINT, vfloat - 100);
+}
+
+
+/* Tbatt < -3C */
+static int handle_batt_temp_cold(struct smbchg_chip *chip)
+{
+	temp_region_type temp_region;
+
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if (temp_region != BATT_TEMP_COLD || chip->is_power_changed) {
+		pr_info("triggered\n");
+		chip->is_power_changed = false;
+
+		smbchg_charging_en(chip, false);
+		qpnp_battery_temp_region_set(chip, BATT_TEMP_COLD);
+
+		/* Update the temperature boundaries */
+		chip->mBattTempBoundT0 = chip->BATT_TEMP_T0 + BATT_TEMP_HYST;
+		chip->mBattTempBoundT1 = chip->BATT_TEMP_T1;
+		chip->mBattTempBoundT2 = chip->BATT_TEMP_T2;
+		chip->mBattTempBoundT3 = chip->BATT_TEMP_T3;
+		chip->mBattTempBoundT4 = chip->BATT_TEMP_T4;
+		chip->mBattTempBoundT5 = chip->BATT_TEMP_T5;
+		chip->mBattTempBoundT6 = chip->BATT_TEMP_T6;
+		set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_COLD);
+	}
+	return 0;
+}
+
+/* -3C <= Tbatt <= 0C */
+static int handle_batt_temp_little_cold(struct smbchg_chip *chip)
+{
+	temp_region_type temp_region;
+
+	if (chip->chg_ovp)
+		return 0;
+
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if (temp_region != BATT_TEMP_LITTLE_COLD
+			|| chip->is_power_changed || chip->recharge_pending) {
+		pr_info("triggered\n");
+		chip->recharge_pending = false;
+		chip->is_power_changed = false;
+
+		if (temp_region == BATT_TEMP_HOT ||
+				temp_region == BATT_TEMP_COLD)
+			smbchg_charging_en(chip, true);
+
+		set_chg_ibat_vbat_max(chip,
+				chip->ibatmax[BATT_TEMP_LITTLE_COLD],
+				chip->vbatmax[BATT_TEMP_LITTLE_COLD]);
+		qpnp_battery_temp_region_set(chip, BATT_TEMP_LITTLE_COLD);
+
+		/* Update the temperature boundaries */
+		chip->mBattTempBoundT0 = chip->BATT_TEMP_T0;
+		chip->mBattTempBoundT1 = chip->BATT_TEMP_T1 + BATT_TEMP_HYST;
+		chip->mBattTempBoundT2 = chip->BATT_TEMP_T2;
+		chip->mBattTempBoundT3 = chip->BATT_TEMP_T3;
+		chip->mBattTempBoundT4 = chip->BATT_TEMP_T4;
+		chip->mBattTempBoundT5 = chip->BATT_TEMP_T5;
+		chip->mBattTempBoundT6 = chip->BATT_TEMP_T6;
+		set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_GOOD);
+	}
+	return 0;
+}
+
+/* 0C < Tbatt <= 5C*/
+static int handle_batt_temp_cool(struct smbchg_chip *chip)
+{
+	temp_region_type temp_region;
+
+	if (chip->chg_ovp)
+		return 0;
+
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if (temp_region != BATT_TEMP_COOL
+			|| chip->is_power_changed || chip->recharge_pending) {
+		pr_info("triggered\n");
+		chip->recharge_pending = false;
+		chip->is_power_changed = false;
+
+		if (temp_region == BATT_TEMP_HOT ||
+				temp_region == BATT_TEMP_COLD)
+			smbchg_charging_en(chip, true);
+
+		set_chg_ibat_vbat_max(chip,
+				chip->ibatmax[BATT_TEMP_COOL],
+				chip->vbatmax[BATT_TEMP_COOL]);
+		qpnp_battery_temp_region_set(chip, BATT_TEMP_COOL);
+
+		/* Update the temperature boundaries */
+		chip->mBattTempBoundT0 = chip->BATT_TEMP_T0;
+		chip->mBattTempBoundT1 = chip->BATT_TEMP_T1 ;
+		chip->mBattTempBoundT2 = chip->BATT_TEMP_T2 + BATT_TEMP_HYST;
+		chip->mBattTempBoundT3 = chip->BATT_TEMP_T3;
+		chip->mBattTempBoundT4 = chip->BATT_TEMP_T4;
+		chip->mBattTempBoundT5 = chip->BATT_TEMP_T5;
+		chip->mBattTempBoundT6 = chip->BATT_TEMP_T6;
+		set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_GOOD);
+	}
+	return 0;
+}
+/* 5C < Tbatt <= 12C */
+static int handle_batt_temp_little_cool(struct smbchg_chip *chip)
+{
+	int temp_region, vbat_mv;
+
+	if (chip->chg_ovp)
+		return 0;
+
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if (temp_region != BATT_TEMP_LITTLE_COOL
+			|| chip->is_power_changed || chip->recharge_pending) {
+		pr_info("triggered\n");
+		chip->recharge_pending = false;
+		chip->is_power_changed = false;
+
+		if (temp_region == BATT_TEMP_HOT ||
+				temp_region == BATT_TEMP_COLD)
+			smbchg_charging_en(chip, true);
+
+		vbat_mv = get_prop_batt_voltage_now(chip) / 1000;
+		if (vbat_mv > 4180) {
+			set_chg_ibat_vbat_max(chip, 450,
+					chip->vbatmax[BATT_TEMP_LITTLE_COOL]);
+			chip->temp_littel_cool_set_current_0_point_25c = false;
+		} else {
+			set_chg_ibat_vbat_max(chip,
+					chip->ibatmax[BATT_TEMP_LITTLE_COOL],
+					chip->vbatmax[BATT_TEMP_LITTLE_COOL]);
+			chip->temp_littel_cool_set_current_0_point_25c = true;
+		}
+		qpnp_battery_temp_region_set(chip, BATT_TEMP_LITTLE_COOL);
+
+		/* Update the temperature boundaries */
+		chip->mBattTempBoundT0 = chip->BATT_TEMP_T0;
+		chip->mBattTempBoundT1 = chip->BATT_TEMP_T1;
+		chip->mBattTempBoundT2 = chip->BATT_TEMP_T2;
+		chip->mBattTempBoundT3 = chip->BATT_TEMP_T3 + BATT_TEMP_HYST;
+		chip->mBattTempBoundT4 = chip->BATT_TEMP_T4;
+		chip->mBattTempBoundT5 = chip->BATT_TEMP_T5;
+		chip->mBattTempBoundT6 = chip->BATT_TEMP_T6;
+		set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_GOOD);
+	}
+	return 0;
+}
+
+/* 12C < Tbatt < 22C */
+static int handle_batt_temp_prenormal(struct smbchg_chip *chip)
+{
+	temp_region_type temp_region;
+
+	if (chip->chg_ovp)
+		return 0;
+
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if (temp_region != BATT_TEMP_PRE_NORMAL
+			|| chip->is_power_changed || chip->recharge_pending) {
+		pr_info("triggered\n");
+		chip->recharge_pending = false;
+		chip->is_power_changed = false;
+
+		if (temp_region == BATT_TEMP_HOT ||
+				temp_region == BATT_TEMP_COLD)
+			smbchg_charging_en(chip, true);
+
+		if (chip->hvdcp_present)
+			set_chg_ibat_vbat_max(chip,
+					chip->temp_normal_current_hvdcp,
+					chip->vbatmax[BATT_TEMP_PRE_NORMAL]);
+		else
+			set_chg_ibat_vbat_max(chip,
+					chip->ibatmax[BATT_TEMP_PRE_NORMAL],
+					chip->vbatmax[BATT_TEMP_PRE_NORMAL]);
+		qpnp_battery_temp_region_set(chip, BATT_TEMP_PRE_NORMAL);
+
+		/* Update the temperature boundaries */
+		chip->mBattTempBoundT0 = chip->BATT_TEMP_T0;
+		chip->mBattTempBoundT1 = chip->BATT_TEMP_T1;
+		chip->mBattTempBoundT2 = chip->BATT_TEMP_T2;
+		chip->mBattTempBoundT3 = chip->BATT_TEMP_T3;
+		chip->mBattTempBoundT4 = chip->BATT_TEMP_T4 + BATT_TEMP_HYST;
+		chip->mBattTempBoundT5 = chip->BATT_TEMP_T5;
+		chip->mBattTempBoundT6 = chip->BATT_TEMP_T6;
+		set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_GOOD);
+	}
+	return 0;
+}
+
+/* 15C < Tbatt < 45C */
+static int handle_batt_temp_normal(struct smbchg_chip *chip)
+{
+	temp_region_type temp_region;
+
+	if (chip->chg_ovp)
+		return 0;
+
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if ((temp_region != BATT_TEMP_NORMAL)
+			|| chip->is_power_changed || chip->recharge_pending) {
+		pr_info("triggered\n");
+		chip->recharge_pending = false;
+		chip->is_power_changed = false;
+
+		if (temp_region == BATT_TEMP_HOT ||
+				temp_region == BATT_TEMP_COLD)
+			smbchg_charging_en(chip, true);
+
+		if (chip->hvdcp_present)
+			set_chg_ibat_vbat_max(chip,
+					chip->temp_normal_current_hvdcp,
+					chip->vbatmax[BATT_TEMP_NORMAL]);
+		else
+			set_chg_ibat_vbat_max(chip,
+					chip->ibatmax[BATT_TEMP_NORMAL],
+					chip->vbatmax[BATT_TEMP_NORMAL]);
+		qpnp_battery_temp_region_set(chip, BATT_TEMP_NORMAL);
+
+		/* Update the temperature boundaries */
+		chip->mBattTempBoundT0 = chip->BATT_TEMP_T0;
+		chip->mBattTempBoundT1 = chip->BATT_TEMP_T1;
+		chip->mBattTempBoundT2 = chip->BATT_TEMP_T2;
+		chip->mBattTempBoundT3 = chip->BATT_TEMP_T3;
+		chip->mBattTempBoundT4 = chip->BATT_TEMP_T4;
+		chip->mBattTempBoundT5 = chip->BATT_TEMP_T5;
+		chip->mBattTempBoundT6 = chip->BATT_TEMP_T6;
+		set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_GOOD);
+	}
+	return 0;
+}
+
+/* 45C <= Tbatt <= 55C */
+static int handle_batt_temp_warm(struct smbchg_chip *chip)
+{
+	temp_region_type temp_region;
+
+	if (chip->chg_ovp)
+		return 0;
+
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if ((temp_region != BATT_TEMP_WARM)
+			|| chip->is_power_changed || chip->recharge_pending) {
+		pr_info("triggered\n");
+		chip->is_power_changed = false;
+		chip->recharge_pending = false;
+
+		if (temp_region == BATT_TEMP_HOT ||
+				temp_region == BATT_TEMP_COLD)
+			smbchg_charging_en(chip, true);
+
+		if (chip->hvdcp_present)
+			set_chg_ibat_vbat_max(chip,
+				chip->temp_warm_current_hvdcp,
+				chip->vbatmax[BATT_TEMP_WARM]);
+		else
+			set_chg_ibat_vbat_max(chip,
+				chip->ibatmax[BATT_TEMP_WARM],
+				chip->vbatmax[BATT_TEMP_WARM]);
+		qpnp_battery_temp_region_set(chip, BATT_TEMP_WARM);
+
+		/* Update the temperature boundaries */
+		chip->mBattTempBoundT0 = chip->BATT_TEMP_T0;
+		chip->mBattTempBoundT1 = chip->BATT_TEMP_T1;
+		chip->mBattTempBoundT2 = chip->BATT_TEMP_T2;
+		chip->mBattTempBoundT3 = chip->BATT_TEMP_T3;
+		chip->mBattTempBoundT4 = chip->BATT_TEMP_T4;
+		chip->mBattTempBoundT5 = chip->BATT_TEMP_T5 - BATT_TEMP_HYST;
+		chip->mBattTempBoundT6 = chip->BATT_TEMP_T6;
+		set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_GOOD);
+	}
+	return 0;
+}
+
+/* 55C < Tbatt */
+static int handle_batt_temp_hot(struct smbchg_chip *chip)
+{
+	temp_region_type temp_region;
+
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if ((temp_region != BATT_TEMP_HOT)
+			|| chip->is_power_changed) {
+		pr_info("triggered\n");
+		chip->is_power_changed = false;
+
+		smbchg_charging_en(chip, false);
+		qpnp_battery_temp_region_set(chip, BATT_TEMP_HOT);
+
+		/* Update the temperature boundaries */
+		chip->mBattTempBoundT0 = chip->BATT_TEMP_T0;
+		chip->mBattTempBoundT1 = chip->BATT_TEMP_T1;
+		chip->mBattTempBoundT2 = chip->BATT_TEMP_T2;
+		chip->mBattTempBoundT3 = chip->BATT_TEMP_T3;
+		chip->mBattTempBoundT4 = chip->BATT_TEMP_T4;
+		chip->mBattTempBoundT5 = chip->BATT_TEMP_T5;
+		chip->mBattTempBoundT6 = chip->BATT_TEMP_T6 - BATT_TEMP_HYST; /* from hot to warm */
+		set_prop_batt_health(chip, POWER_SUPPLY_HEALTH_OVERHEAT);
+	}
+	return 0;
+}
+
+static int qpnp_check_battery_temp(struct smbchg_chip *chip)
+{
+	int temp, rc = -1;
+	bool charger_present;
+
+	charger_present = is_usb_present(chip) | is_dc_present(chip);
+	pr_debug("charger_present=%d\n", charger_present);
+
+	if (!charger_present) {
+		if (chip->usb_present)
+			update_usb_status(chip, charger_present, true);
+		return rc;
+	}
+
+	temp = get_prop_batt_temp(chip);
+	pr_debug("temp=%d\n", temp);
+	if (temp < chip->mBattTempBoundT0) /* COLD */
+		rc = handle_batt_temp_cold(chip);
+	else if (temp >=  chip->mBattTempBoundT0 &&
+			temp < chip->mBattTempBoundT1) /* LITTLE_COLD */
+		rc = handle_batt_temp_little_cold(chip);
+	else if (temp >=  chip->mBattTempBoundT1 &&
+			temp < chip->mBattTempBoundT2) /* COOL */
+		rc = handle_batt_temp_cool(chip);
+	else if (temp >= chip->mBattTempBoundT2 &&
+			temp < chip->mBattTempBoundT3) /* LITTLE_COOL */
+		rc = handle_batt_temp_little_cool(chip);
+	else if (temp >= chip->mBattTempBoundT3 &&
+			temp < chip->mBattTempBoundT4) /* PRE_NORMAL */
+		rc = handle_batt_temp_prenormal(chip);
+	else if (temp >= chip->mBattTempBoundT4 &&
+			temp < chip->mBattTempBoundT5) /* NORMAL */
+		rc = handle_batt_temp_normal(chip);
+	else if (temp >= chip->mBattTempBoundT5 &&
+			temp <=  chip->mBattTempBoundT6) /* WARM */
+		rc = handle_batt_temp_warm(chip);
+	else if (temp > chip->mBattTempBoundT6) /* HOT */
+		rc = handle_batt_temp_hot(chip);
+
+	return rc;
+}
+
+static void qpnp_charge_info_init(struct smbchg_chip *chip)
+{
+	qpnp_battery_temp_region_set(chip, BATT_TEMP_NORMAL);
+
+	chip->mBattTempBoundT0 = chip->BATT_TEMP_T0;
+	chip->mBattTempBoundT1 = chip->BATT_TEMP_T1;
+	chip->mBattTempBoundT2 = chip->BATT_TEMP_T2;
+	chip->mBattTempBoundT3 = chip->BATT_TEMP_T3;
+	chip->mBattTempBoundT4 = chip->BATT_TEMP_T4;
+	chip->mBattTempBoundT5 = chip->BATT_TEMP_T5;
+	chip->mBattTempBoundT6 = chip->BATT_TEMP_T6;
+	chip->chg_ovp = false;
+	chip->is_power_changed = false;
+	chip->chg_done = false;
+	chip->recharge_pending = false;
+	chip->recharge_status = false;
+
+	chip->temp_normal_current_hvdcp	= 3000;
+	chip->temp_warm_current_hvdcp = 1200;
+	chip->lcd_on_iusb = 3100;
+	chip->typeC_support_current_ma = 4000;  /* default no limit for Iusb */
+	chip->temp_littel_cool_set_current_0_point_25c = false;
+	chip->oem_lcd_is_on = false;
+	chip->time_out = false;
+	chip->battery_status = BATT_STATUS_GOOD;
+	chip->disable_normal_chg_for_dash = false;
+	chip->usb_enum_status = false;
+	chip->non_std_chg_present = false;
+}
+
+static int typeC_notifier_callback(struct notifier_block *self,
+		unsigned long event, void *data)
+{
+	struct smbchg_chip *chip =
+	container_of(self, struct smbchg_chip, typec_notif);
+
+	if (event == TYPE_C_HOST_CUR_1500)
+		chip->typeC_support_current_ma = 1500; /* limit Iusb to 1500mA */
+	else
+		chip->typeC_support_current_ma = 4000;
+	return 0;
+}
+
+#if defined(OP_BLANK_NOTIFIER)
+static int fb_notifier_callback(struct notifier_block *self,
+		unsigned long event, void *data)
+{
+	int *blank = op_blank_data(data);
+	struct smbchg_chip *chip =
+		container_of(self, struct smbchg_chip, fb_notif);
+
+	if (blank && chip) {
+		if (event == OP_EVENT_BLANK) {
+			if (*blank == OP_BLANK_UNBLANK) {
+				if (!chip->oem_lcd_is_on)
+					set_property_on_fg(chip, POWER_SUPPLY_PROP_UPDATE_LCD_IS_OFF, 0);
+				chip->oem_lcd_is_on = true ;
+			} else if (*blank == OP_BLANK_POWERDOWN) {
+				if (chip->oem_lcd_is_on != false)
+					set_property_on_fg(chip, POWER_SUPPLY_PROP_UPDATE_LCD_IS_OFF, 1);
+				chip->oem_lcd_is_on = false;
+			}
+		}
+
+	}
+
+	return 0;
+}
+#endif
+
+#define SOFT_CHG_TERM_CURRENT 100 /* 100MA */
+void checkout_term_current(struct smbchg_chip *chip,int batt_temp)
+{
+	static int term_current_reached = 0;
+	int current_ma, voltage_mv, temp_region, batt_status;
+
+	batt_status = get_prop_batt_status(chip);
+	if (batt_status != POWER_SUPPLY_STATUS_CHARGING)
+		return;
+
+	current_ma = get_prop_batt_current_now(chip) / 1000;
+	if (!(current_ma >= -SOFT_CHG_TERM_CURRENT
+			&& current_ma <= SOFT_CHG_TERM_CURRENT)) {
+		/* soft charge term set to 100mA */
+		term_current_reached = 0;
+		return;
+	}
+
+	voltage_mv = get_prop_batt_voltage_now(chip) / 1000;
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if (voltage_mv >= chip->vbatmax[temp_region]) {
+		term_current_reached++;
+	} else {
+		term_current_reached = 0;
+		return;
+	}
+
+	if (term_current_reached >= 5) {
+		smbchg_charging_status_change(chip);
+		set_property_on_fg(chip, POWER_SUPPLY_PROP_CHARGE_DONE, 1);
+		chip->chg_done = true;
+		term_current_reached = 0;
+		pr_info("chg_done: temp=%d, soc_calib=%d, VOLT=%d, current:%d\n",
+				get_prop_batt_temp(chip), get_prop_batt_capacity(chip),
+				get_prop_batt_voltage_now(chip) / 1000,
+				get_prop_batt_current_now(chip) / 1000);
+		smbchg_charging_en(chip, false);
+	}
+}
+
+static void check_allow_switch_dash(struct work_struct *work)
+{
+	struct delayed_work *dwork = to_delayed_work(work);
+		struct smbchg_chip *chip = container_of(dwork,
+				struct smbchg_chip, check_switch_dash_work);
+	enum power_supply_type usb_supply_type;
+	char *usb_type_name = "null";
+	bool charger_present;
+
+	charger_present = is_usb_present(chip) | is_dc_present(chip);
+	if (!charger_present)
+		return;
+
+	read_usb_type(chip, &usb_type_name, &usb_supply_type);
+	if ((usb_supply_type == POWER_SUPPLY_TYPE_USB_DCP
+			&& chip->redect_charger_type_done) || chip->non_std_chg_present) {
+		switch_fast_chg(chip);
+	}
+}
+static void retrigger_dash_work(struct work_struct *work)
+{
+	struct smbchg_chip *chg = container_of(work,
+			struct smbchg_chip,
+			rechk_sw_dsh_work.work);
+	pr_debug("chg->ck_dash_count=%d\n", chg->ck_dash_count);
+	if (chg->usb_enum_status)
+		return;
+	if (chg->dash_present) {
+		chg->ck_dash_count = 0;
+		return;
+	}
+	if (!is_usb_present(chg) ) {
+		chg->ck_dash_count = 0;
+		return;
+	}
+	if (chg->ck_dash_count >= DASH_CHECK_COUNT) {
+		pr_info("retrger dash\n");
+		chg->re_trigr_dash_done = true;
+		set_usb_switch(chg, false);
+		set_usb_switch(chg, true);
+		chg->ck_dash_count = 0;
+	} else {
+		chg->ck_dash_count++;
+		schedule_delayed_work(&chg->rechk_sw_dsh_work,
+				msecs_to_jiffies(TIME_200MS));
+	}
+}
+
+static void check_non_standard_charger_work(struct work_struct *work)
+{
+	struct delayed_work *dwork = to_delayed_work(work);
+		struct smbchg_chip *chip = container_of(dwork,
+				struct smbchg_chip, non_standard_charger_check_work);
+	enum power_supply_type usb_supply_type;
+	char *usb_type_name = "null";
+	int aicl_limited_current, rc = 0;
+	union power_supply_propval pval = {0,};
+
+	read_usb_type(chip, &usb_type_name, &usb_supply_type);
+	if ((usb_supply_type == POWER_SUPPLY_TYPE_USB
+			|| usb_supply_type == POWER_SUPPLY_TYPE_USB_CDP)
+			&& !chip->usb_enum_status) {
+		smbchg_rerun_aicl(chip);
+		msleep(50);
+		/* override for non-standard charger */
+		if (smbchg_masked_write(chip,
+				chip->usb_chgpth_base + CMD_IL, ICL_OVERRIDE_BIT,
+				ICL_OVERRIDE_BIT) < 0)
+			pr_err("Couldn't set override\n");
+
+		aicl_limited_current = smbchg_get_aicl_level_ma(chip);
+		if (aicl_limited_current > 0) {
+			rc = smbchg_set_high_usb_chg_current(chip, aicl_limited_current);
+			if (rc < 0)
+				pr_err("Couldn't set %dmA rc = %d\n", aicl_limited_current, rc);
+		}
+
+		pval.intval = POWER_SUPPLY_TYPE_USB_DCP;
+		power_supply_set_property(chip->usb_psy,
+				POWER_SUPPLY_PROP_TYPE, &pval);
+		chip->is_power_changed = true;
+		if (chip->batt_psy)
+			power_supply_changed(chip->batt_psy);
+		pr_err("non-standard_charger detected, GPIO135=%d,aicl_limited_current=%d\n",
+				gpio_get_value(135),aicl_limited_current);
+		chip->non_std_chg_present = true;
+	}
+}
+
+static void update_heartbeat(struct work_struct *work)
+{
+
+	struct delayed_work *dwork = to_delayed_work(work);
+	struct smbchg_chip *chip = container_of(dwork,
+			struct smbchg_chip, update_heartbeat_work);
+	char *usb_type_name = "null";
+	temp_region_type temp_region;
+	bool charger_present, fast_charging;
+	static int batt_temp = 0, vbat_mv = 0;
+	enum power_supply_type usb_supply_type;
+
+	qpnp_check_charge_timeout(chip);
+
+	charger_present = is_usb_present(chip) | is_dc_present(chip);
+	if (!charger_present)
+		goto out;
+
+	/* charger present */
+	if (chip->batt_psy)
+		power_supply_changed(chip->batt_psy);
+	chip->dash_on = get_prop_fast_chg_started(chip);
+	if (chip->dash_on) {
+		switch_fast_chg(chip);
+		pr_debug("fast chg started, GPIO135=%d\n",
+				gpio_get_value(135));
+		/* add for disable normal charge */
+		fast_charging = qpnp_get_fast_chg_ing(chip);
+		if (fast_charging) {
+			if (!chip->disable_normal_chg_for_dash)
+				smbchg_charging_en(chip, false);
+			chip->disable_normal_chg_for_dash = true;
+		}
+
+		/* update time 6s */
+		schedule_delayed_work(&chip->update_heartbeat_work,
+				round_jiffies_relative(msecs_to_jiffies
+					(HEARTBEAT_INTERVAL_MS)));
+		return;
+	} else {
+		if (chip->disable_normal_chg_for_dash) {
+			chip->disable_normal_chg_for_dash = false;
+			smbchg_charging_en(chip, true);
+		}
+		schedule_delayed_work(&chip->check_switch_dash_work,
+							msecs_to_jiffies(100));
+	}
+
+	qpnp_check_charger_uovp(chip);
+	qpnp_check_battery_uovp(chip);
+
+	vbat_mv = get_prop_batt_voltage_now(chip) / 1000;
+	temp_region = qpnp_battery_temp_region_get(chip);
+	if (temp_region == BATT_TEMP_LITTLE_COOL) {
+		if (vbat_mv > 4180 + 20
+				&& chip->temp_littel_cool_set_current_0_point_25c) {
+			chip->is_power_changed = true;
+		} else if (vbat_mv < 4180 - 10
+				&& !chip->temp_littel_cool_set_current_0_point_25c) {
+			chip->is_power_changed = true;
+		}
+	}
+
+	batt_temp = get_prop_batt_temp(chip);
+	checkout_term_current(chip, batt_temp);
+	if (!chip->chg_ovp && chip->chg_done
+			&& temp_region > BATT_TEMP_COLD
+			&& temp_region < BATT_TEMP_HOT
+			&& chip->vbatdet[temp_region] >= vbat_mv) {
+		chip->chg_done = false;
+		chip->recharge_pending = true;
+		chip->recharge_status = true;
+
+		smbchg_charging_en(chip, true);
+		pr_debug("temp_region=%d, recharge_pending\n", temp_region);
+	}
+
+	if (!chip->chg_ovp && chip->battery_status == BATT_STATUS_GOOD
+			&& !chip->time_out) {
+		qpnp_check_battery_temp(chip);
+	}
+
+	if (chip->allow_print_log || smbchg_debug_mask & PR_DUMP) {
+		chip->allow_print_log = false;
+		read_usb_type(chip, &usb_type_name, &usb_supply_type);
+		pr_info("inserted charger type = %d (%s), charger_type = %d\n",
+				usb_supply_type, usb_type_name, charger_type);
+		pr_info("charger_type:%d,bat_voltage:%d,charger_voltage:%d,current:%d,temp:%d,capacity:%d\n",
+				charger_type, get_prop_batt_voltage_now(chip) / 1000,
+				get_prop_charger_voltage_now(chip),
+				get_prop_batt_current_now(chip) / 1000,
+				get_prop_batt_temp(chip),
+				get_prop_batt_capacity(chip));
+		dump_regs(chip);
+	}
+
+out:
+	/*update time 6s*/
+	schedule_delayed_work(&chip->update_heartbeat_work,
+			round_jiffies_relative(msecs_to_jiffies
+				(HEARTBEAT_INTERVAL_MS)));
+}
+
+static int load_data(struct smbchg_chip *chip)
+{
+	u8 stored_soc = 0;
+	int rc = 0, shutdown_soc = 0;
+
+	if (!chip) {
+		pr_err("chip is NULL !\n");
+		return SOC_INVALID;
+	}
+
+	rc = smbchg_read(chip, &stored_soc, SOC_DATA_REG_0, 1);
+	if (rc) {
+		pr_err("failed to read addr[0x%x], rc=%d\n", SOC_DATA_REG_0, rc);
+		return SOC_INVALID;
+	}
+
+	/* the fist time connect battery, the reg 0x88d is 0x0, we do not need load this data.*/
+	if ((stored_soc % 2) == 1)
+		shutdown_soc = (stored_soc >> 1 ); /* get data from bit1~bit7 */
+	else
+		shutdown_soc = SOC_INVALID;
+
+	pr_info("stored_soc[0x%x], shutdown_soc[%d]\n", stored_soc, shutdown_soc);
+	return shutdown_soc;
+}
+
+int load_soc(void)
+{
+	int soc = 0;
+
+	soc = load_data(g_chip);
+	if (soc == SOC_INVALID || soc < 0 || soc > 100)
+		return -1;
+	return soc;
+}
+
+static void clear_backup_soc(struct smbchg_chip *chip)
+{
+	int rc = 0;
+	u8 soc_temp = 0;
+
+	rc = regmap_write(chip->regmap, SOC_DATA_REG_0, soc_temp);
+	if (rc)
+		pr_err("failed to clean addr[0x%x], rc=%d\n",
+				SOC_DATA_REG_0, rc);
+}
+
+void clean_backup_soc_ex(void)
+{
+	if(g_chip)
+		clear_backup_soc(g_chip);
+}
+
+static void backup_soc(struct smbchg_chip *chip, int soc)
+{
+	int rc = 0;
+	u8 invalid_soc = SOC_INVALID;
+	u8 soc_temp = (soc << 1) + 1; /* store data in bit1~bit7 */
+	if (!chip || soc < 0 || soc > 100) {
+		pr_err("chip or soc invalid, store an invalid soc\n");
+		if (chip) {
+			rc = regmap_write(chip->regmap, SOC_DATA_REG_0, invalid_soc);
+			if (rc)
+				pr_err("failed to write addr[0x%x], rc=%d\n",
+						SOC_DATA_REG_0, rc);
+		}
+		return;
+	}
+
+	pr_err("backup_soc[%d]\n", soc);
+	rc = regmap_write(chip->regmap, SOC_DATA_REG_0, soc_temp);
+	if (rc)
+		pr_err("failed to write addr[0x%x], rc=%d\n",
+				SOC_DATA_REG_0, rc);
+}
+
+void backup_soc_ex(int soc)
+{
+	if (g_chip)
+		backup_soc(g_chip, soc);
+}
+
+bool get_oem_charge_done_status(void)
+{
+	if (g_chip)
+		return g_chip->chg_done;
+	else
+		return false;
+}
+
+static int update_dash_unplug_status(void)
+{
+	int charger_present, vbus_mv;
+
+	/* check if vbus > 2.5v */
+	vbus_mv = get_prop_charger_voltage_now(g_chip);
+	charger_present = (vbus_mv > 2500) ? true : false;
+	update_usb_status(g_chip, charger_present, true);
+
+	return 0;
+}
+
+static int set_dash_charger_present(int status)
+{
+	int charger_present;
+	bool pre_dash_present;
+	union power_supply_propval pval = {0,};
+
+	if (g_chip) {
+		pre_dash_present = g_chip->dash_present;
+		charger_present = is_usb_present(g_chip) | is_dc_present(g_chip);
+		g_chip->dash_present = status && charger_present;
+		if (g_chip->dash_present && !pre_dash_present) {
+			pr_info("set dash online\n");
+			pval.intval = POWER_SUPPLY_TYPE_DASH;
+			power_supply_set_property(g_chip->usb_psy,
+					POWER_SUPPLY_PROP_TYPE, &pval);
+			pval.intval = DEFAULT_WALL_CHG_MA * 1000;
+			power_supply_set_property(g_chip->usb_psy,
+					POWER_SUPPLY_PROP_CURRENT_MAX, &pval);
+#ifdef PARAM_READY
+			schedule_delayed_work(&g_chip->charger_type_record_work,
+			msecs_to_jiffies(PARAM_CHG_RECORD_DELAY_MS));
+#endif
+		}
+		power_supply_changed(g_chip->batt_psy);
+		pr_info("dash_present = %d, charger_present = %d\n",
+				g_chip->dash_present, charger_present);
+	} else {
+		pr_err("set_dash_charger_present error\n");
+	}
+
+	return 0;
+}
+
+static struct notify_dash_event notify_unplug_event  = {
+	.notify_event					= update_dash_unplug_status,
+	.notify_dash_charger_present	= set_dash_charger_present,
+};
+static int get_batt_status(struct smbchg_chip *chip)
+{
+	int capacity, batt_status;
+	temp_region_type temp_region;
+
+	temp_region = qpnp_battery_temp_region_get(chip);
+	capacity = get_prop_batt_capacity(chip);
+	chip->dash_on = get_prop_fastchg_status(chip);
+	if ((chip->chg_done || chip->recharge_status)
+			&& (temp_region == BATT_TEMP_COOL
+			|| temp_region == BATT_TEMP_LITTLE_COOL
+			|| temp_region == BATT_TEMP_PRE_NORMAL
+			|| temp_region == BATT_TEMP_NORMAL)
+			&& capacity > 90) {
+		return POWER_SUPPLY_STATUS_FULL;
+	} else if (chip->dash_on) {
+		return POWER_SUPPLY_STATUS_CHARGING;
+	}
+
+	batt_status = get_prop_batt_status(chip);
+	return batt_status;
+}
+
 static int smbchg_check_chg_version(struct smbchg_chip *chip)
 {
 	struct pmic_revid_data *pmic_rev_id;
@@ -8546,12 +9525,8 @@ static int smbchg_check_chg_version(struct smbchg_chip *chip)
 		if (pmic_rev_id->rev4 < 2) /* PMI8950 1.0 */ {
 			chip->wa_flags |= SMBCHG_AICL_DEGLITCH_WA;
 		} else	{ /* rev > PMI8950 v1.0 */
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-			chip->wa_flags |= SMBCHG_HVDCP_9V_EN_WA;
-#else
 			chip->wa_flags |= SMBCHG_HVDCP_9V_EN_WA
 					| SMBCHG_USB100_WA;
-#endif
 		}
 		use_pmi8994_tables(chip);
 		chip->tables.aicl_rerun_period_table =
@@ -8564,18 +9539,13 @@ static int smbchg_check_chg_version(struct smbchg_chip *chip)
 			chip->hvdcp_not_supported = true;
 		break;
 	case PMI8996:
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
 		chip->wa_flags |= SMBCHG_CC_ESR_WA
 				| SMBCHG_FLASH_ICL_DISABLE_WA
 				| SMBCHG_RESTART_WA
 				| SMBCHG_FLASH_BUCK_SWITCH_FREQ_WA;
-#else
-		chip->wa_flags |= SMBCHG_FLASH_ICL_DISABLE_WA
-				| SMBCHG_RESTART_WA
-				| SMBCHG_FLASH_BUCK_SWITCH_FREQ_WA;
-#endif
 		use_pmi8996_tables(chip);
 		chip->schg_version = QPNP_SCHG;
+		chip->hvdcp_not_supported = true;
 		break;
 	default:
 		pr_err("PMIC subtype %d not supported, WA flags not set\n",
@@ -8598,6 +9568,9 @@ static void rerun_hvdcp_det_if_necessary(struct smbchg_chip *chip)
 	if (!(chip->wa_flags & SMBCHG_RESTART_WA))
 		return;
 
+	if (!is_usb_present(chip) || chip->hvdcp_not_supported)
+		return;
+
 	read_usb_type(chip, &usb_type_name, &usb_supply_type);
 	if (usb_supply_type == POWER_SUPPLY_TYPE_USB_DCP
 		&& !is_hvdcp_present(chip)) {
@@ -8608,31 +9581,19 @@ static void rerun_hvdcp_det_if_necessary(struct smbchg_chip *chip)
 			pr_err("Couldn't vote for 300mA for suspend wa, going ahead rc=%d\n",
 					rc);
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		chip->somc_params.apsd.rerun_wait_irq = true;
-#endif
 		rc = rerun_apsd(chip);
 		if (rc)
 			pr_err("APSD rerun failed rc=%d\n", rc);
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-		chip->somc_params.apsd.rerun_wait_irq = false;
-#endif
 
 		read_usb_type(chip, &usb_type_name, &usb_supply_type);
 		if (usb_supply_type != POWER_SUPPLY_TYPE_USB_DCP) {
 			msleep(500);
 			pr_smb(PR_STATUS, "Rerun APSD as type !=DCP\n");
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-			chip->somc_params.apsd.rerun_wait_irq = true;
-#endif
 			rc = rerun_apsd(chip);
 			if (rc)
 				pr_err("APSD rerun failed rc=%d\n", rc);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-			chip->somc_params.apsd.rerun_wait_irq = false;
-#endif
 		}
 
 		rc = vote(chip->usb_icl_votable,
@@ -8651,6 +9612,58 @@ static void rerun_hvdcp_det_if_necessary(struct smbchg_chip *chip)
 	}
 }
 
+#ifdef CONFIG_PROC_FS
+#define SHIP_MODE_OFFSET 0x40
+
+static ssize_t write_ship_mode(struct file *file, const char __user *buf,
+				   size_t count, loff_t *ppos)
+{
+	struct smbchg_chip *chip = g_chip;
+	if (count) {
+		chip->ship_mode = true;
+		pr_err(" * * * XCB * * * write_ship_mode\n");
+	}
+
+	return count;
+}
+
+static const struct file_operations proc_ship_mode_operations = {
+	.write		= write_ship_mode,
+	.llseek		= noop_llseek,
+};
+#endif
+
+/* for usb notification */
+static int set_usb_redetec(const char *val, const struct kernel_param *kp)
+{
+	struct smbchg_chip *chip = g_chip;
+	enum power_supply_type usb_supply_type;
+	char *usb_type_name = "null";
+
+	if (!chip->usb_present)
+		return 0;
+	pr_info("triggered\n");
+
+	read_usb_type(chip, &usb_type_name, &usb_supply_type);
+	if ((usb_supply_type == POWER_SUPPLY_TYPE_USB) || (usb_supply_type == POWER_SUPPLY_TYPE_USB_CDP)) {
+		fake_insertion_removal(chip, false);
+		fake_insertion_removal(chip, true);
+	}
+	return 0;
+}
+module_param_call(usb_redetec, set_usb_redetec, NULL, NULL, 0644);
+
+static int notify_usb_enumeration_function(int status)
+{
+	pr_info("status=%d\n",status);
+	g_chip->usb_enum_status = status;
+
+	return g_chip->usb_enum_status;
+}
+static struct notify_usb_enumeration_status usb_enumeration  = {
+	.notify_usb_enumeration		= notify_usb_enumeration_function,
+};
+
 static int smbchg_probe(struct platform_device *pdev)
 {
 	int rc;
@@ -8660,16 +9673,11 @@ static int smbchg_probe(struct platform_device *pdev)
 	struct power_supply_config usb_psy_cfg = {};
 	struct power_supply_config batt_psy_cfg = {};
 	struct power_supply_config dc_psy_cfg = {};
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#define TYPEC_PROBE_RETRY_MAX	5
-	static int typec_retry_cnt;
-#endif
 
 	if (of_property_read_bool(pdev->dev.of_node, "qcom,external-typec")) {
 		/* read the type power supply name */
 		rc = of_property_read_string(pdev->dev.of_node,
 				"qcom,typec-psy-name", &typec_psy_name);
-#ifndef CONFIG_QPNP_SMBCHARGER_EXTENSION
 		if (rc) {
 			pr_err("failed to get prop typec-psy-name rc=%d\n",
 				rc);
@@ -8682,20 +9690,6 @@ static int smbchg_probe(struct platform_device *pdev)
 				"Type-C supply not found, deferring probe\n");
 			return -EPROBE_DEFER;
 		}
-#else
-		if (rc) {
-			pr_err("failed to get prop typec-psy-name rc=%d\n",
-				rc);
-		} else {
-			typec_psy = power_supply_get_by_name(typec_psy_name);
-			if (!typec_psy) {
-				dev_err(&pdev->dev,
-					"Type-C supply not found, deferring probe\n");
-				if (typec_retry_cnt++ < TYPEC_PROBE_RETRY_MAX)
-					return -EPROBE_DEFER;
-			}
-		}
-#endif
 	}
 
 	chip = devm_kzalloc(&pdev->dev, sizeof(*chip), GFP_KERNEL);
@@ -8715,6 +9709,15 @@ static int smbchg_probe(struct platform_device *pdev)
 			return -EPROBE_DEFER;
 		dev_err(&pdev->dev, "vchg_sns channel is not available\n");
 		chip->vchg_vadc_chan = NULL;
+	}
+
+	/* OnePlus reads VBUS for Dash and the charger re-detection */
+	chip->usbin_vadc_chan = iio_channel_get(&pdev->dev, "usbin");
+	if (IS_ERR(chip->usbin_vadc_chan)) {
+		if (PTR_ERR(chip->usbin_vadc_chan) == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
+		dev_err(&pdev->dev, "usbin channel is not available\n");
+		chip->usbin_vadc_chan = NULL;
 	}
 
 	chip->fcc_votable = create_votable("BATT_FCC",
@@ -8805,6 +9808,12 @@ static int smbchg_probe(struct platform_device *pdev)
 			smbchg_parallel_usb_en_work);
 	INIT_DELAYED_WORK(&chip->vfloat_adjust_work, smbchg_vfloat_adjust_work);
 	INIT_DELAYED_WORK(&chip->hvdcp_det_work, smbchg_hvdcp_det_work);
+	chip->redect_charger_type_done = false;
+	INIT_DELAYED_WORK(&chip->re_det_work, smbchg_re_det_work);
+	INIT_DELAYED_WORK(&chip->check_switch_dash_work, check_allow_switch_dash);
+	INIT_DELAYED_WORK(&chip->non_standard_charger_check_work,
+			check_non_standard_charger_work);
+	INIT_DELAYED_WORK(&chip->rechk_sw_dsh_work, retrigger_dash_work);
 	init_completion(&chip->src_det_lowered);
 	init_completion(&chip->src_det_raised);
 	init_completion(&chip->usbin_uv_lowered);
@@ -8825,9 +9834,9 @@ static int smbchg_probe(struct platform_device *pdev)
 	mutex_init(&chip->pm_lock);
 	mutex_init(&chip->usb_status_lock);
 	device_init_wakeup(chip->dev, true);
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_chg_init(&chip->somc_params);
-#endif
+	mutex_init(&chip->sw_dash_lock);
+	wake_lock_init(&chip->chg_wake_lock,
+			WAKE_LOCK_SUSPEND, "chg_wake_lock");
 
 	rc = smbchg_parse_peripherals(chip);
 	if (rc) {
@@ -8846,6 +9855,7 @@ static int smbchg_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Unable to parse DT nodes: %d\n", rc);
 		goto votables_cleanup;
 	}
+	qpnp_charge_info_init(chip);
 
 	rc = smbchg_regulator_init(chip);
 	if (rc) {
@@ -8895,22 +9905,6 @@ static int smbchg_probe(struct platform_device *pdev)
 		goto out;
 	}
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	rc = somc_chg_register(chip);
-	if (rc < 0) {
-		dev_err(&pdev->dev, "somc chg register failed rc = %d\n", rc);
-		goto out;
-	}
-
-	rc =  somc_usb_register(chip);
-	if (rc < 0) {
-		dev_err(&pdev->dev, "somc usb register failed rc = %d\n", rc);
-		goto out;
-	}
-#endif
-#ifdef CONFIG_MACH_SONY_BLANC
-	chip->fake_battery_status = -EINVAL;
-#endif
 
 	rc = determine_initial_status(chip);
 	if (rc < 0) {
@@ -8928,6 +9922,7 @@ static int smbchg_probe(struct platform_device *pdev)
 	chip->batt_psy_d.num_properties	= ARRAY_SIZE(smbchg_battery_properties);
 	chip->batt_psy_d.external_power_changed = smbchg_external_power_changed;
 	chip->batt_psy_d.property_is_writeable = smbchg_battery_is_writeable;
+	g_chip = chip;
 
 	batt_psy_cfg.drv_data = chip;
 	batt_psy_cfg.num_supplicants = 0;
@@ -8993,10 +9988,62 @@ static int smbchg_probe(struct platform_device *pdev)
 		goto unregister_led_class;
 	}
 
+	if (is_usb_present(chip)) {
+		schedule_delayed_work(&chip->re_det_work,
+				msecs_to_jiffies(REDET_DELAY_MS));
+	} else {
+		if (chip->usb_present)
+			update_usb_status(chip, false, true);
+		chip->redect_charger_type_done = true;
+	}
+
+	INIT_DELAYED_WORK(&chip->update_heartbeat_work,
+			update_heartbeat);
+	schedule_delayed_work(&chip->update_heartbeat_work,
+			round_jiffies_relative(msecs_to_jiffies
+				(HEARTBEAT_INTERVAL_MS)));
+
+	rc = device_create_file(chip->dev, &dev_attr_test_chg_vol);
+	if (rc < 0) {
+		pr_err("%s: creat test_chg_vol file failed ret = %d\n",
+				__func__, rc);
+	}
+	rc = device_create_file(chip->dev, &dev_attr_test_temp);
+	if (rc < 0) {
+		pr_err("%s: creat test temp file failed ret = %d\n",
+				__func__, rc);
+	}
+	rc = device_create_file(chip->dev, &dev_attr_test_authentic);
+	if (rc < 0) {
+		pr_err("%s: creat test vbat file failed ret = %d\n",
+				__func__, rc);
+	}
+#if defined(OP_BLANK_NOTIFIER)
+	chip->fb_notif.notifier_call = fb_notifier_callback;
+
+	rc = op_blank_register_client(&chip->fb_notif);
+
+	if (rc)
+		pr_err("Unable to register fb_notifier: %d\n", rc);
+#endif
+	chip->typec_notif.notifier_call = typeC_notifier_callback;
+
+	rc = bc_register_client(&chip->typec_notif);
+	if (rc)
+		pr_err("Unable to register	bc_notifier: %d\n", rc);
+	regsister_notify_usb_enumeration_status(&usb_enumeration);
+	notify_dash_unplug_register(&notify_unplug_event);
+
 	rerun_hvdcp_det_if_necessary(chip);
 
 	update_usb_status(chip, is_usb_present(chip), false);
 	dump_regs(chip);
+#ifdef CONFIG_PROC_FS
+	if (!proc_create("ship_mode", S_IFREG | S_IWUSR | S_IRUGO, NULL,
+		 &proc_ship_mode_operations))
+	pr_err("Failed to register proc interface\n");
+#endif
+	chip->probe_success = true;
 	dev_info(chip->dev,
 		"SMBCHG successfully probe Charger version=%s Revision DIG:%d.%d ANA:%d.%d batt=%d dc=%d usb=%d\n",
 			version_str[chip->schg_version],
@@ -9010,10 +10057,6 @@ unregister_led_class:
 	if (chip->cfg_chg_led_support && chip->schg_version == QPNP_SCHG_LITE)
 		led_classdev_unregister(&chip->led_cdev);
 out:
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_usb_unregister(chip);
-	somc_chg_unregister(chip);
-#endif
 	handle_usb_removal(chip);
 votables_cleanup:
 	if (chip->hvdcp_enable_votable)
@@ -9045,6 +10088,7 @@ static int smbchg_remove(struct platform_device *pdev)
 
 	debugfs_remove_recursive(chip->debug_root);
 
+	notify_dash_unplug_unregister(&notify_unplug_event);
 	destroy_votable(chip->aicl_deglitch_short_votable);
 	destroy_votable(chip->hw_aicl_rerun_enable_indirect_votable);
 	destroy_votable(chip->hw_aicl_rerun_disable_votable);
@@ -9055,10 +10099,6 @@ static int smbchg_remove(struct platform_device *pdev)
 	destroy_votable(chip->usb_icl_votable);
 	destroy_votable(chip->fcc_votable);
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-	somc_usb_unregister(chip);
-	somc_chg_unregister(chip);
-#endif
 
 	return 0;
 }
@@ -9067,6 +10107,18 @@ static void smbchg_shutdown(struct platform_device *pdev)
 {
 	struct smbchg_chip *chip = dev_get_drvdata(&pdev->dev);
 	int rc;
+
+#ifdef CONFIG_PROC_FS
+	pr_info("smbchg_shutdown\n");
+	if (chip->ship_mode) {
+		pr_info("smbchg_shutdown enter ship_mode\n");
+		smbchg_sec_masked_write(chip, chip->bat_if_base + SHIP_MODE_OFFSET,BIT(0), 0);
+		clear_backup_soc(chip);
+		msleep(1000);
+		pr_err("after 1s\n");
+		while(1);
+	}
+#endif
 
 	if (!(chip->wa_flags & SMBCHG_RESTART_WA))
 		return;
@@ -9174,9 +10226,6 @@ static void smbchg_shutdown(struct platform_device *pdev)
 	pr_smb(PR_STATUS, "wrote power off configurations\n");
 }
 
-#ifdef CONFIG_QPNP_SMBCHARGER_EXTENSION
-#include "qpnp-smbcharger_extension.c"
-#endif
 
 static const struct dev_pm_ops smbchg_pm_ops = {
 };

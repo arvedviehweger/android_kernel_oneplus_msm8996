@@ -164,4 +164,18 @@ config SMB1390_CHARGE_PUMP_PSY
 	  SMB1390 is a div2 charge pump capable of delivering 6A charge current
 	  with very high efficiency.
 
+config FG_BQ27541
+	tristate "TI bq27541 fuel gauge"
+	depends on I2C
+	help
+	  Say Y here to enable the TI bq27541 fuel gauge of the OnePlus 3,
+	  which is read by the Dash charging MCU.
+
+config ONEPLUS_FASTCHG
+	tristate "OnePlus Dash charging"
+	depends on I2C
+	help
+	  Say Y here to enable the OnePlus Dash charging driver. It talks to
+	  the Dash MCU and switches the USB data lines.
+
 endmenu
