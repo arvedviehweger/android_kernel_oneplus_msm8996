@@ -176,10 +176,18 @@ static struct wcd_mbhc_config wcd_mbhc_cfg = {
 	.mono_stero_detection = false,
 	.swap_gnd_mic = NULL,
 	.hs_ext_micbias = true,
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	/* OnePlus 3: three button headsets, no ANC mic on MIC BIAS3 */
+	.key_code[0] = KEY_MEDIA,
+	.key_code[1] = KEY_VOLUMEUP,
+	.key_code[2] = KEY_VOLUMEDOWN,
+	.key_code[3] = 0,
+#else
 	.key_code[0] = KEY_MEDIA,
 	.key_code[1] = KEY_VOICECOMMAND,
 	.key_code[2] = KEY_VOLUMEUP,
 	.key_code[3] = KEY_VOLUMEDOWN,
+#endif
 	.key_code[4] = 0,
 	.key_code[5] = 0,
 	.key_code[6] = 0,
@@ -187,8 +195,13 @@ static struct wcd_mbhc_config wcd_mbhc_cfg = {
 	.linein_th = 5000,
 	.moisture_en = true,
 	.mbhc_micbias = MIC_BIAS_2,
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	.anc_micbias = MIC_BIAS_2,
+	.enable_anc_mic_detect = false,
+#else
 	.anc_micbias = MIC_BIAS_3,
 	.enable_anc_mic_detect = true,
+#endif
 };
 
 static inline int param_is_mask(int p)
@@ -1367,6 +1380,197 @@ static struct snd_soc_ops msm8996_mi2s_be_ops = {
 	.shutdown = msm8996_mi2s_snd_shutdown,
 };
 
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+/*
+ * OnePlus 3/3T: the NXP TFA9890 speaker amplifier sits on QUAT MI2S.
+ * SD0 carries the playback (RX), SD1 the amplifier feedback (TX). Both
+ * directions share the bit clock, which the SoC drives (CBS_CFS).
+ * The TFA9890 only runs at 48 kHz, so the rate is fixed like on 4.4.
+ */
+extern void tfa98xx_play_stop(void);
+
+static int quat_mi2s_bit_format = SNDRV_PCM_FORMAT_S16_LE;
+static int quat_mi2s_sample_rate = SAMPLING_RATE_48KHZ;
+static int msm_quat_mi2s_rx_ch = 2;
+static int msm_quat_mi2s_tx_ch = 2;
+static atomic_t quat_mi2s_clk_ref;
+
+static struct afe_clk_set quat_mi2s_clk = {
+	AFE_API_VERSION_I2S_CONFIG,
+	Q6AFE_LPASS_CLK_ID_QUAD_MI2S_IBIT,
+	Q6AFE_LPASS_IBIT_CLK_1_P536_MHZ,
+	Q6AFE_LPASS_CLK_ATTRIBUTE_COUPLE_NO,
+	Q6AFE_LPASS_CLK_ROOT_DEFAULT,
+	0,
+};
+
+static const char *const quat_mi2s_bit_format_text[] = {"S16_LE", "S24_LE"};
+static const char *const quat_mi2s_sample_rate_text[] = {"KHZ_8", "KHZ_16",
+					"KHZ_32", "KHZ_48", "KHZ_96", "KHZ_192"};
+static const char *const quat_mi2s_ch_text[] = {"One", "Two", "Three",
+						"Four"};
+
+static const struct soc_enum msm8996_quat_mi2s_enum[] = {
+	SOC_ENUM_SINGLE_EXT(2, quat_mi2s_bit_format_text),
+	SOC_ENUM_SINGLE_EXT(6, quat_mi2s_sample_rate_text),
+	SOC_ENUM_SINGLE_EXT(4, quat_mi2s_ch_text),
+};
+
+static int quat_mi2s_bit_format_get(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] =
+		(quat_mi2s_bit_format == SNDRV_PCM_FORMAT_S24_LE) ? 1 : 0;
+	return 0;
+}
+
+static int quat_mi2s_bit_format_put(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *ucontrol)
+{
+	quat_mi2s_bit_format = ucontrol->value.integer.value[0] == 1 ?
+			SNDRV_PCM_FORMAT_S24_LE : SNDRV_PCM_FORMAT_S16_LE;
+	pr_debug("%s: bit_format = %d\n", __func__, quat_mi2s_bit_format);
+	return 0;
+}
+
+static int quat_mi2s_sample_rate_get(struct snd_kcontrol *kcontrol,
+				     struct snd_ctl_elem_value *ucontrol)
+{
+	/* index 3 is KHZ_48, the only rate the amplifier uses */
+	ucontrol->value.integer.value[0] = 3;
+	return 0;
+}
+
+static int quat_mi2s_sample_rate_put(struct snd_kcontrol *kcontrol,
+				     struct snd_ctl_elem_value *ucontrol)
+{
+	/* kept for the HAL mixer paths; the TFA9890 is fixed at 48 kHz */
+	quat_mi2s_sample_rate = SAMPLING_RATE_48KHZ;
+	return 0;
+}
+
+static int msm_quat_mi2s_rx_ch_get(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = msm_quat_mi2s_rx_ch - 1;
+	return 0;
+}
+
+static int msm_quat_mi2s_rx_ch_put(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	msm_quat_mi2s_rx_ch = ucontrol->value.integer.value[0] + 1;
+	pr_debug("%s: msm_quat_mi2s_rx_ch = %d\n", __func__,
+		 msm_quat_mi2s_rx_ch);
+	return 1;
+}
+
+static int msm_quat_mi2s_tx_ch_get(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = msm_quat_mi2s_tx_ch - 1;
+	return 0;
+}
+
+static int msm_quat_mi2s_tx_ch_put(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	msm_quat_mi2s_tx_ch = ucontrol->value.integer.value[0] + 1;
+	pr_debug("%s: msm_quat_mi2s_tx_ch = %d\n", __func__,
+		 msm_quat_mi2s_tx_ch);
+	return 1;
+}
+
+static int msm_quat_mi2s_rx_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+					      struct snd_pcm_hw_params *params)
+{
+	struct snd_interval *rate = hw_param_interval(params,
+					SNDRV_PCM_HW_PARAM_RATE);
+	struct snd_interval *channels = hw_param_interval(params,
+					SNDRV_PCM_HW_PARAM_CHANNELS);
+
+	param_set_mask(params, SNDRV_PCM_HW_PARAM_FORMAT,
+		       quat_mi2s_bit_format);
+	rate->min = rate->max = quat_mi2s_sample_rate;
+	channels->min = channels->max = msm_quat_mi2s_rx_ch;
+	return 0;
+}
+
+static int msm_quat_mi2s_tx_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+					      struct snd_pcm_hw_params *params)
+{
+	struct snd_interval *rate = hw_param_interval(params,
+					SNDRV_PCM_HW_PARAM_RATE);
+	struct snd_interval *channels = hw_param_interval(params,
+					SNDRV_PCM_HW_PARAM_CHANNELS);
+
+	param_set_mask(params, SNDRV_PCM_HW_PARAM_FORMAT,
+		       quat_mi2s_bit_format);
+	rate->min = rate->max = quat_mi2s_sample_rate;
+	channels->min = channels->max = msm_quat_mi2s_tx_ch;
+	return 0;
+}
+
+static int msm8996_quat_mi2s_snd_startup(struct snd_pcm_substream *substream)
+{
+	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+	struct snd_soc_dai *cpu_dai = rtd->cpu_dai;
+	int ret = 0;
+
+	pr_debug("%s: substream = %s stream = %d\n", __func__,
+		 substream->name, substream->stream);
+
+	/* RX and TX share the bit clock, enable it for the first user */
+	if (atomic_inc_return(&quat_mi2s_clk_ref) == 1) {
+		quat_mi2s_clk.enable = 1;
+		quat_mi2s_clk.clk_freq_in_hz =
+			(quat_mi2s_bit_format == SNDRV_PCM_FORMAT_S24_LE) ?
+			Q6AFE_LPASS_IBIT_CLK_3_P072_MHZ :
+			Q6AFE_LPASS_IBIT_CLK_1_P536_MHZ;
+		ret = afe_set_lpass_clock_v2(AFE_PORT_ID_QUATERNARY_MI2S_RX,
+					     &quat_mi2s_clk);
+		if (ret < 0) {
+			pr_err("%s: afe lpass clock failed, err:%d\n",
+			       __func__, ret);
+			atomic_dec(&quat_mi2s_clk_ref);
+			return ret;
+		}
+
+		ret = snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_CBS_CFS);
+		if (ret < 0)
+			pr_err("%s: set fmt cpu dai failed, err:%d\n",
+			       __func__, ret);
+	}
+
+	return ret;
+}
+
+static void msm8996_quat_mi2s_snd_shutdown(struct snd_pcm_substream *substream)
+{
+	int ret;
+
+	pr_debug("%s: substream = %s stream = %d\n", __func__,
+		 substream->name, substream->stream);
+
+	/* stop the amplifier first, avoids a pop when seeking in videos */
+	tfa98xx_play_stop();
+
+	if (atomic_dec_return(&quat_mi2s_clk_ref) == 0) {
+		quat_mi2s_clk.enable = 0;
+		ret = afe_set_lpass_clock_v2(AFE_PORT_ID_QUATERNARY_MI2S_RX,
+					     &quat_mi2s_clk);
+		if (ret < 0)
+			pr_err("%s: afe lpass clock failed, err:%d\n",
+			       __func__, ret);
+	}
+}
+
+static struct snd_soc_ops msm8996_quat_mi2s_be_ops = {
+	.startup = msm8996_quat_mi2s_snd_startup,
+	.shutdown = msm8996_quat_mi2s_snd_shutdown,
+};
+#endif /* CONFIG_MACH_ONEPLUS_MSM8996 */
+
 static int msm_slim_5_rx_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 					    struct snd_pcm_hw_params *params)
 {
@@ -1589,6 +1793,16 @@ static const struct snd_kcontrol_new msm_snd_controls[] = {
 	SOC_ENUM_EXT("PM8996_Ear_Enable_States", msm_snd_enum[16],
 		pm8996_ear_enable_get,
 		pm8996_ear_enable_put),
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	SOC_ENUM_EXT("QUAT_MI2S BitWidth", msm8996_quat_mi2s_enum[0],
+			quat_mi2s_bit_format_get, quat_mi2s_bit_format_put),
+	SOC_ENUM_EXT("QUAT_MI2S SampleRate", msm8996_quat_mi2s_enum[1],
+			quat_mi2s_sample_rate_get, quat_mi2s_sample_rate_put),
+	SOC_ENUM_EXT("QUAT_MI2S_RX Channels", msm8996_quat_mi2s_enum[2],
+			msm_quat_mi2s_rx_ch_get, msm_quat_mi2s_rx_ch_put),
+	SOC_ENUM_EXT("QUAT_MI2S_TX Channels", msm8996_quat_mi2s_enum[2],
+			msm_quat_mi2s_tx_ch_get, msm_quat_mi2s_tx_ch_put),
+#endif
 };
 
 static bool msm8996_swap_gnd_mic(struct snd_soc_codec *codec, bool active)
@@ -3307,11 +3521,65 @@ static struct snd_soc_dai_link msm8996_hdmi_dai_link[] = {
 	},
 };
 
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+static struct snd_soc_dai_link msm8996_oneplus_dai_links[] = {
+	/* Front end: TFA9890 feedback without a host PCM */
+	{
+		.name = "Quaternary MI2S TX_Hostless",
+		.stream_name = "Quaternary MI2S_TX Hostless Capture",
+		.cpu_dai_name = "QUAT_MI2S_TX_HOSTLESS",
+		.platform_name = "msm-pcm-hostless",
+		.dynamic = 1,
+		.dpcm_capture = 1,
+		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
+			    SND_SOC_DPCM_TRIGGER_POST},
+		.no_host_mode = SND_SOC_DAI_LINK_NO_HOST,
+		.ignore_suspend = 1,
+		.ignore_pmdown_time = 1,
+		.codec_dai_name = "snd-soc-dummy-dai",
+		.codec_name = "snd-soc-dummy",
+	},
+	/* Back ends */
+	{
+		.name = LPASS_BE_QUAT_MI2S_RX,
+		.stream_name = "Quaternary MI2S Playback",
+		.cpu_dai_name = "msm-dai-q6-mi2s.3",
+		.platform_name = "msm-pcm-routing",
+		/* resolved through asoc-codec-names in the device tree */
+		.codec_name = "tfa98xx.3-0036",
+		.codec_dai_name = "tfa98xx_codec",
+		.no_pcm = 1,
+		.dpcm_playback = 1,
+		.id = MSM_BACKEND_DAI_QUATERNARY_MI2S_RX,
+		.be_hw_params_fixup = msm_quat_mi2s_rx_be_hw_params_fixup,
+		.ops = &msm8996_quat_mi2s_be_ops,
+		.ignore_suspend = 1,
+	},
+	{
+		.name = LPASS_BE_QUAT_MI2S_TX,
+		.stream_name = "Quaternary MI2S Capture",
+		.cpu_dai_name = "msm-dai-q6-mi2s.3",
+		.platform_name = "msm-pcm-routing",
+		.codec_name = "msm-stub-codec.1",
+		.codec_dai_name = "msm-stub-tx",
+		.no_pcm = 1,
+		.dpcm_capture = 1,
+		.id = MSM_BACKEND_DAI_QUATERNARY_MI2S_TX,
+		.be_hw_params_fixup = msm_quat_mi2s_tx_be_hw_params_fixup,
+		.ops = &msm8996_quat_mi2s_be_ops,
+		.ignore_suspend = 1,
+	},
+};
+#endif
+
 static struct snd_soc_dai_link msm8996_tasha_dai_links[
 			 ARRAY_SIZE(msm8996_common_dai_links) +
 			 ARRAY_SIZE(msm8996_tasha_fe_dai_links) +
 			 ARRAY_SIZE(msm8996_common_be_dai_links) +
 			 ARRAY_SIZE(msm8996_tasha_be_dai_links) +
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+			 ARRAY_SIZE(msm8996_oneplus_dai_links) +
+#endif
 			 ARRAY_SIZE(msm8996_hdmi_dai_link)];
 
 static int msm8996_wsa881x_init(struct snd_soc_component *component)
@@ -3547,6 +3815,12 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev)
 
 		dailink = msm8996_tasha_dai_links;
 		len_4 = len_3 + ARRAY_SIZE(msm8996_tasha_be_dai_links);
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+		memcpy(msm8996_tasha_dai_links + len_4,
+		       msm8996_oneplus_dai_links,
+		       sizeof(msm8996_oneplus_dai_links));
+		len_4 += ARRAY_SIZE(msm8996_oneplus_dai_links);
+#endif
 	}
 
 	if (of_property_read_bool(dev->of_node, "qcom,hdmi-audio-rx")) {

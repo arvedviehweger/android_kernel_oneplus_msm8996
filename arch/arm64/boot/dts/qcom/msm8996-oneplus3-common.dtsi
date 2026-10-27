@@ -511,7 +511,7 @@
 		pinctrl-0 = <&i2c_3_active>;
 		pinctrl-1 = <&i2c_3_sleep>;
 
-		tfa9890@36 {
+		tfa9890_amp: tfa9890@36 {
 			compatible = "nxp,tfa9890";
 			reg = <0x36>;
 			reset_gpio = <&tlmm 16 0>;
@@ -678,6 +678,10 @@
 			"msm-dai-q6-dev.32772", "msm-dai-q6-dev.32773",
 			"msm-dai-q6-dev.32770", "msm-dai-q6-dev.16394",
 			"msm-dai-q6-dev.16396", "msm-dai-q6-mi2s.3";
+
+	/* QUAT MI2S RX goes to the TFA9890, no HDMI audio */
+	asoc-codec = <&stub_codec>, <&tfa9890_amp>;
+	asoc-codec-names = "msm-stub-codec.1", "tfa98xx.3-0036";
 
 	/* no HPH enable GPIOs, no US/Euro switch and no WSA881x speakers */
 	/delete-property/ qcom,hph-en1-gpio;
