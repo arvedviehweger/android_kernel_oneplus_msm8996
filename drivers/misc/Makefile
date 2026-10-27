@@ -67,6 +67,10 @@ obj-$(CONFIG_FPR_FPC) 	+= fpr_FingerprintCard/
 
 obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
 obj-$(CONFIG_MEMORY_STATE_TIME)	+= memory_state_time.o
+obj-$(CONFIG_TUSB320_TYPE_C)	+= type-c-tusb320.o
+obj-$(CONFIG_FUSB301_TYPE_C)	+= type-c-fusb301.o
+obj-$(CONFIG_PTN5150_TYPE_C)	+= type-c-ptn5150.o
+obj-$(CONFIG_MACH_ONEPLUS_MSM8996)	+= type-c_notifier.o
 obj-$(CONFIG_QPNP_MISC) 	+= qpnp-misc.o
 obj-$(CONFIG_LDO_VIBRATOR)	+= ldo_vibrator.o
 obj-$(CONFIG_SENSORS_TCS3490)	+= tcs3490.o
