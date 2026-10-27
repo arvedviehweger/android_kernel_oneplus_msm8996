@@ -94,6 +94,48 @@ static struct media_entity *find_entity(struct media_device *mdev, u32 id)
 	return NULL;
 }
 
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+/*
+ * The OnePlus 3 camera blobs come from the 3.18/4.4 era. They find the
+ * msm camera subdevices by type MEDIA_ENT_T_V4L2_SUBDEV and group_id
+ * (MSM_CAMERA_SUBDEV_*, 0..21), and the video nodes by group_id 2. Since
+ * 4.5 the media core reports the entity function as type and always 0 as
+ * group_id. Report the old values for the two msm camera media devices.
+ */
+#define MSM_CAMERA_LEGACY_SUBDEV_BASE	(MEDIA_ENT_F_OLD_BASE + 0xF00)
+#define MSM_CAMERA_LEGACY_SUBDEV_LAST	21
+#define MSM_CAMERA_LEGACY_VNODE_GROUP_ID	2
+
+static void msm_camera_legacy_entity_desc(struct media_device *mdev,
+					  struct media_entity *ent,
+					  struct media_entity_desc *entd)
+{
+	u32 id;
+
+	if (strcmp(mdev->model, "msm_config") &&
+	    strcmp(mdev->model, "msm_camera"))
+		return;
+
+	if (is_media_entity_v4l2_subdev(ent)) {
+		if (ent->function < MSM_CAMERA_LEGACY_SUBDEV_BASE)
+			return;
+		id = ent->function - MSM_CAMERA_LEGACY_SUBDEV_BASE;
+		if (id > MSM_CAMERA_LEGACY_SUBDEV_LAST)
+			return;
+		/* 4.14 swapped CSID and BUF_MNGR */
+		if (id == 13)
+			id = 1;
+		else if (id == 1)
+			id = 13;
+		entd->type = MEDIA_ENT_F_OLD_SUBDEV_BASE; /* MEDIA_ENT_T_V4L2_SUBDEV */
+		entd->group_id = id;
+	} else if (ent->function == MEDIA_ENT_F_IO_V4L) {
+		entd->type = MEDIA_ENT_F_IO_V4L; /* MEDIA_ENT_T_DEVNODE_V4L */
+		entd->group_id = MSM_CAMERA_LEGACY_VNODE_GROUP_ID;
+	}
+}
+#endif
+
 static long media_device_enum_entities(struct media_device *mdev, void *arg)
 {
 	struct media_entity_desc *entd = arg;
@@ -135,6 +177,10 @@ static long media_device_enum_entities(struct media_device *mdev, void *arg)
 	}
 
 	memcpy(&entd->raw, &ent->info, sizeof(ent->info));
+
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	msm_camera_legacy_entity_desc(mdev, ent, entd);
+#endif
 
 	return 0;
 }
