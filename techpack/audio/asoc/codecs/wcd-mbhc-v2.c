@@ -881,6 +881,9 @@ void wcd_mbhc_find_plug_and_report(struct wcd_mbhc *mbhc,
 		WARN(1, "Unexpected current plug_type %d, plug_type %d\n",
 		     mbhc->current_plug, plug_type);
 	}
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	mbhc->jack_already_reported = true;
+#endif
 exit:
 	pr_debug("%s: leave\n", __func__);
 }
@@ -1293,6 +1296,9 @@ static irqreturn_t wcd_mbhc_release_handler(int irq, void *data)
 	}
 exit:
 	pr_debug("%s: leave\n", __func__);
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	mbhc->jack_already_reported = false;
+#endif
 	WCD_MBHC_RSC_UNLOCK(mbhc);
 	return IRQ_HANDLED;
 }

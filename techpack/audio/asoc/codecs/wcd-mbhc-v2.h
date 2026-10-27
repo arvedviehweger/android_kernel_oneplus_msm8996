@@ -144,7 +144,11 @@ do {                                                    \
 				  SND_JACK_BTN_2 | SND_JACK_BTN_3 | \
 				  SND_JACK_BTN_4 | SND_JACK_BTN_5)
 #define OCP_ATTEMPT 20
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+#define HS_DETECT_PLUG_TIME_MS (800)
+#else
 #define HS_DETECT_PLUG_TIME_MS (3 * 1000)
+#endif
 #define SPECIAL_HS_DETECT_TIME_MS (2 * 1000)
 #define MBHC_BUTTON_PRESS_THRESHOLD_MIN 250
 #define GND_MIC_SWAP_THRESHOLD 4
@@ -623,6 +627,10 @@ struct wcd_mbhc {
 	struct completion btn_press_compl;
 	struct mutex hphl_pa_lock;
 	struct mutex hphr_pa_lock;
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	/* set once the plug type is reported, see wcd_correct_swch_plug() */
+	bool jack_already_reported;
+#endif
 	bool deinit_in_progress;
 
 	/* Holds mbhc detection method - ADC/Legacy */

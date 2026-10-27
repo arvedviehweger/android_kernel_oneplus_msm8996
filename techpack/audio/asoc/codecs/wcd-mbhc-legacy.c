@@ -513,8 +513,13 @@ static void wcd_correct_swch_plug(struct work_struct *work)
 		goto correct_plug_type;
 	}
 
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	/* OnePlus: only report a headset early, headphones after the loop */
+	if ((plug_type == MBHC_PLUG_TYPE_HEADSET) &&
+#else
 	if ((plug_type == MBHC_PLUG_TYPE_HEADSET ||
 	     plug_type == MBHC_PLUG_TYPE_HEADPHONE) &&
+#endif
 	    (!wcd_swch_level_remove(mbhc))) {
 		WCD_MBHC_RSC_LOCK(mbhc);
 		if (mbhc->current_plug ==  MBHC_PLUG_TYPE_HIGH_HPH)
@@ -580,7 +585,11 @@ correct_plug_type:
 		 * instead of hogging system by contineous polling, wait for
 		 * sometime and re-check stop request again.
 		 */
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+		msleep(60);
+#else
 		msleep(180);
+#endif
 		if (hs_comp_res && (spl_hs_count < WCD_MBHC_SPL_HS_CNT)) {
 			spl_hs = wcd_mbhc_check_for_spl_headset(mbhc,
 								&spl_hs_count);
@@ -602,6 +611,10 @@ correct_plug_type:
 				no_gnd_mic_swap_cnt = 0;
 				if (pt_gnd_mic_swap_cnt <
 						mbhc->swap_thr) {
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+					/* give slowly inserted plugs time */
+					msleep(80);
+#endif
 					continue;
 				} else if (pt_gnd_mic_swap_cnt >
 						mbhc->swap_thr) {
@@ -704,7 +717,15 @@ correct_plug_type:
 	    (plug_type == MBHC_PLUG_TYPE_ANC_HEADPHONE))) {
 		pr_debug("%s: plug_type:0x%x already reported\n",
 			 __func__, mbhc->current_plug);
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+		/* a slowly inserted jack may not have been reported yet */
+		if (mbhc->jack_already_reported)
+			goto enable_supply;
+		pr_debug("%s: plug_type:0x%x not reported yet, report now\n",
+			 __func__, plug_type);
+#else
 		goto enable_supply;
+#endif
 	}
 
 	if (plug_type == MBHC_PLUG_TYPE_HIGH_HPH &&
@@ -789,6 +810,11 @@ exit:
 
 	mbhc->mbhc_cb->lock_sleep(mbhc, false);
 	pr_debug("%s: leave\n", __func__);
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	WCD_MBHC_RSC_LOCK(mbhc);
+	mbhc->jack_already_reported = false;
+	WCD_MBHC_RSC_UNLOCK(mbhc);
+#endif
 }
 
 static irqreturn_t wcd_mbhc_hs_rem_irq(int irq, void *data)

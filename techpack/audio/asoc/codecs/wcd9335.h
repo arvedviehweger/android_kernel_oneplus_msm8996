@@ -25,7 +25,12 @@
 #define TASHA_SB_PGD_PORT_RX_BASE   0x40
 #define TASHA_SB_PGD_PORT_TX_BASE   0x50
 
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+/* OnePlus disables the headphone impedance detection */
+#define TASHA_ZDET_SUPPORTED false
+#else
 #define TASHA_ZDET_SUPPORTED true
+#endif
 /* z value defined in milliohm */
 #define TASHA_ZDET_VAL_32	32000
 #define TASHA_ZDET_VAL_400	400000
