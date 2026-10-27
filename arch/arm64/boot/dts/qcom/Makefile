@@ -65,6 +65,8 @@ dtb-$(CONFIG_MACH_SONY_KAGURA)		+= msm8996-v3.0-pmi8996-tone-kagura-sde_generic.
 dtb-$(CONFIG_MACH_SONY_KAGURA)		+= msm8996-v3-pmi8996-tone-kagura-sde_generic.dtb
 dtb-$(CONFIG_MACH_SONY_KEYAKI)		+= msm8996-v3.0-pmi8996-tone-keyaki-sde_generic.dtb
 dtb-$(CONFIG_MACH_SONY_KEYAKI)		+= msm8996-v3-pmi8996-tone-keyaki-sde_generic.dtb
+dtb-$(CONFIG_MACH_ONEPLUS_MSM8996)	+= msm8996-v3-pmi8996-oneplus3.dtb
+dtb-$(CONFIG_MACH_ONEPLUS_MSM8996)	+= msm8996pro-pmi8996-oneplus3t.dtb
 
 # MSM8956 - FB
 dtb-$(CONFIG_MACH_SONY_SUZU)            += msm8956-v1.1-loire-suzu_generic.dtb

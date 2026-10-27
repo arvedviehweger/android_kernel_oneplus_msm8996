@@ -2259,8 +2259,15 @@ static int a5xx_microcode_load(struct adreno_device *adreno_dev)
 
 	/* Load the zap shader firmware through PIL if its available */
 	if (adreno_dev->gpucore->zap_name && !adreno_dev->zap_handle_ptr) {
-		adreno_dev->zap_handle_ptr =
-				subsystem_get(adreno_dev->gpucore->zap_name);
+		const char *zap_name = adreno_dev->gpucore->zap_name;
+
+		/*
+		 * Boards can name a different zap shader, e.g. the OnePlus 3T
+		 * (MSM8996pro) needs "a530_zap-pro".
+		 */
+		of_property_read_string(KGSL_DEVICE(adreno_dev)->pdev->dev.of_node,
+				"qcom,firmware-name", &zap_name);
+		adreno_dev->zap_handle_ptr = subsystem_get(zap_name);
 
 		/* Return error if the zap shader cannot be loaded */
 		if (IS_ERR_OR_NULL(adreno_dev->zap_handle_ptr)) {

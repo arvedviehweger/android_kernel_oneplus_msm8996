@@ -1,0 +1,38 @@
+/*
+ * OnePlus 3 (15801)
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ */
+
+/dts-v1/;
+
+#include "msm8996-v3.dtsi"
+#include "pmi8996.dtsi"
+#include "msm8996-sde-overlay.dtsi"
+#include "msm8996-mtp.dtsi"
+#include "msm8996-oneplus3-common.dtsi"
+#include "msm8996-oneplus3-sde-display.dtsi"
+#include "msm8996-oneplus3-camera.dtsi"
+
+/ {
+	model = "OnePlus 3";
+	compatible = "oneplus,oneplus3", "qcom,msm8996-mtp", "qcom,msm8996",
+		     "qcom,mtp";
+	/* the OnePlus LK picks the DTB by these */
+	qcom,board-id = <8 0 15801 15>, <8 0 15801 16>;
+};
+
+/* The OnePlus 3 normally has the S6E3FA3 */
+&dsi_s6e3fa3_cmd_display {
+	qcom,dsi-display-active;
+};
+
+&soc {
+	qcom,bcl {
+		qcom,ibat-monitor {
+			qcom,mitigation-freq-khz = <1113600>;
+		};
+	};
+};

@@ -1,0 +1,100 @@
+/*
+ * OnePlus 3T (15811)
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ */
+
+/dts-v1/;
+
+#include "msm8996pro.dtsi"
+#include "pmi8996.dtsi"
+#include "msm8996-sde-overlay.dtsi"
+#include "msm8996-mtp.dtsi"
+#include "msm8996-oneplus3-common.dtsi"
+#include "msm8996-oneplus3-sde-display.dtsi"
+#include "msm8996-oneplus3-camera.dtsi"
+
+/ {
+	model = "OnePlus 3T";
+	compatible = "oneplus,oneplus3t", "qcom,msm8996-mtp", "qcom,msm8996",
+		     "qcom,mtp";
+	qcom,board-id = <8 0 15811 27>, <8 0 15811 28>;
+};
+
+/* The OnePlus 3T normally has the S6E3FA5 */
+&dsi_s6e3fa5_cmd_display {
+	qcom,dsi-display-active;
+};
+
+/* 3400 mAh 4.4 V battery */
+&i2c_6 {
+	bq27541-battery@55 {
+		oem,support-4p4v-battery;
+		op,low-bat-voltage-uv = <3250000>;
+		op,low-bat-capacity = <20>;
+	};
+};
+
+&qpnp_smbcharger {
+	qcom,ibatmax-pre-normal-ma = <1450>;
+	qcom,ibatmax-warm-ma = <800>;
+	qcom,vbatmax-cool-mv = <4370>;
+	qcom,vbatmax-little-cool-mv = <4370>;
+	qcom,vbatmax-pre-normal-mv = <4370>;
+	qcom,vbatmax-normal-mv = <4370>;
+	qcom,vbatdet-cool-mv = <4150>;
+	qcom,vbatdet-little-cool-mv = <4270>;
+	qcom,vbatdet-pre-normal-mv = <4270>;
+	qcom,vbatdet-normal-mv = <4270>;
+	qcom,vbatdet-warm-mv = <3980>;
+};
+
+&cam_sensor_mclk2_active {
+	config {
+		drive-strength = <6>;
+	};
+};
+
+&cam_sensor_mclk2_suspend {
+	config {
+		drive-strength = <6>;
+	};
+};
+
+&pm8994_l27 {
+	regulator-min-microvolt = <1000000>;
+	qcom,init-voltage = <1030000>;
+};
+
+&qusb_phy0 {
+	qcom,qusb-phy-init-seq = <0x10 0x80
+				  0x03 0x84
+				  0x83 0x88
+				  0xc7 0x8c
+				  0x02 0x90
+				  0x30 0x08
+				  0x79 0x0c
+				  0x21 0x10
+				  0x14 0x9c
+				  0x9f 0x1c
+				  0x00 0x18>;
+};
+
+/* The 821 needs its own GPU zap shader */
+&pil_gpu {
+	qcom,firmware-name = "a530_zap-pro";
+};
+
+&msm_gpu {
+	qcom,firmware-name = "a530_zap-pro";
+};
+
+&soc {
+	qcom,bcl {
+		qcom,ibat-monitor {
+			qcom,mitigation-freq-khz = <1132800>;
+		};
+	};
+};

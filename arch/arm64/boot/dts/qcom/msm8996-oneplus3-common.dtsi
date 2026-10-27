@@ -1,0 +1,1009 @@
+/*
+ * OnePlus 3 (15801) and OnePlus 3T (15811) board configuration.
+ *
+ * Ported from the 4.4 OnePlus tree (15801/msm8996-mtp.dtsi). It is
+ * included after the Sony 4.14 msm8996-mtp.dtsi and only carries the
+ * differences, translated to the 4.14 bindings: pinctrl-spmi-gpio/mpp for
+ * the PMIC pins, the IIO VADC, and the CCF clock names.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ */
+
+#include <dt-bindings/clock/qcom,gcc-msm8996.h>
+#include <dt-bindings/clock/qcom,rpmcc.h>
+
+/ {
+	aliases {
+		i2c3 = &i2c_3;
+	};
+
+	/* Same pstore region as on 4.4, so the bootloader keeps it */
+	reserved-memory {
+		ramoops@ac000000 {
+			compatible = "removed-dma-pool", "ramoops";
+			no-map;
+			reg = <0 0xac000000 0 0x200000>;
+			record-size = <0x20000>;
+			console-size = <0x100000>;
+			pmsg-size = <0x80000>;
+		};
+	};
+};
+
+&mtp_batterydata {
+	qcom,batt-id-range-pct = <15>;
+	#include "batterydata-oneplus-3000mah.dtsi"
+	#include "batterydata-oneplus-3400mah.dtsi"
+};
+
+/* Storage: UFS only, no eMMC and no microSD slot */
+&sdcc1_ice {
+	status = "disabled";
+};
+
+&sdhc_1 {
+	status = "disabled";
+};
+
+&sdhc_2 {
+	status = "disabled";
+};
+
+/* No 802.11ad, no FM radio, no WSA speakers on the OnePlus 3 */
+&wil6210 {
+	status = "disabled";
+};
+
+&i2c_7 {
+	/delete-node/ silabs4705@11;
+
+	smb1351-charger@1d {
+		status = "disabled";
+	};
+};
+
+/* ---------------------------------------------------------------------
+ * PMIC pins
+ * ------------------------------------------------------------------- */
+
+/* GPIO 2/3: volume keys, GPIO 4/5/6: alert slider. Inputs, 30 uA pull-up */
+&pm8994_gpio_2 {
+	/delete-property/ drive-push-pull;
+	/delete-property/ bias-high-impedance;
+	function = "normal";
+	input-enable;
+	bias-pull-up = <PMIC_GPIO_PULL_UP_30>;
+	power-source = <PM8994_VPP_1P8>;
+};
+
+&pm8994_gpio_3 {
+	/delete-property/ drive-push-pull;
+	function = "normal";
+	input-enable;
+	bias-pull-up = <PMIC_GPIO_PULL_UP_30>;
+	power-source = <PM8994_VPP_1P8>;
+};
+
+&pm8994_gpio_4 {
+	/delete-property/ drive-push-pull;
+	/delete-property/ bias-high-impedance;
+	input-enable;
+	bias-pull-up = <PMIC_GPIO_PULL_UP_30>;
+	power-source = <PM8994_VPP_1P8>;
+};
+
+&pm8994_gpio_5 {
+	/delete-property/ drive-push-pull;
+	/delete-property/ bias-high-impedance;
+	input-enable;
+	bias-pull-up = <PMIC_GPIO_PULL_UP_30>;
+	power-source = <PM8994_VPP_1P8>;
+};
+
+&pm8994_gpio_6 {
+	/delete-property/ drive-push-pull;
+	input-enable;
+	bias-pull-up = <PMIC_GPIO_PULL_UP_30>;
+	power-source = <PM8994_VPP_1P8>;
+};
+
+/* GPIO 13: HPH_EN0, driven by func1 like on the 4.4 tree */
+&pm8994_gpio_13 {
+	function = "func1";
+};
+
+/* PMI GPIO 5: Type-C controller IRQ, GPIO 6: OTG/USB ID. Inputs, no pull */
+&pmi8994_gpio_5 {
+	/delete-property/ output-low;
+	/delete-property/ drive-push-pull;
+	input-enable;
+	bias-disable;
+};
+
+&pmi8994_gpio_6 {
+	/delete-property/ drive-push-pull;
+	input-enable;
+	bias-disable;
+	power-source = <PM8994_VPP_1P8>;
+};
+
+/* PMI GPIO 10: HPH_EN1, func1 */
+&pmi8994_gpio_10 {
+	function = "func1";
+};
+
+/*
+ * PM8994 MPPs as analog inputs for the board/RF IDs:
+ * MPP2 -> AMUX6, MPP4 -> AMUX8, MPP5 -> AMUX5, MPP7 -> AMUX7, MPP8 -> AMUX8
+ */
+&pm8994_mpps {
+	pinctrl-0 = <&pm_mpp2_def &pm_mpp4_def &op_mpp5_def &op_mpp7_def
+		     &op_mpp8_def>;
+
+	op_pm8994_mpp5 {
+		op_mpp5_def: gpio {
+			pins = "mpp5";
+			function = "analog";
+			input-enable;
+			qcom,amux-route = <PMIC_MPP_AMUX_ROUTE_CH5>;
+		};
+	};
+
+	op_pm8994_mpp7 {
+		op_mpp7_def: gpio {
+			pins = "mpp7";
+			function = "analog";
+			input-enable;
+			qcom,amux-route = <PMIC_MPP_AMUX_ROUTE_CH7>;
+		};
+	};
+
+	op_pm8994_mpp8 {
+		op_mpp8_def: gpio {
+			pins = "mpp8";
+			function = "analog";
+			input-enable;
+			qcom,amux-route = <PMIC_MPP_AMUX_ROUTE_CH8>;
+		};
+	};
+};
+
+&pm_mpp2_def {
+	/delete-property/ output-low;
+	/delete-property/ power-source;
+	function = "analog";
+	input-enable;
+	qcom,amux-route = <PMIC_MPP_AMUX_ROUTE_CH6>;
+};
+
+&pm_mpp4_def {
+	/delete-property/ output-high;
+	/delete-property/ power-source;
+	function = "analog";
+	input-enable;
+	qcom,amux-route = <PMIC_MPP_AMUX_ROUTE_CH8>;
+};
+
+&pm8994_vadc {
+	pcb_version {
+		label = "pcb_version_AMUX_HW_ID";
+		reg = <VADC_LR_MUX7_PU1_AMUX_HW_ID>;
+		qcom,pre-scaling = <1 1>;
+	};
+
+	rf_mpp2 {
+		label = "rf_mpp2";
+		reg = <VADC_P_MUX2_1_1>;
+		qcom,pre-scaling = <1 1>;
+	};
+
+	rf_mpp5 {
+		label = "rf_mpp5";
+		reg = <VADC_P_MUX5_1_1>;
+		qcom,pre-scaling = <1 1>;
+	};
+
+	id_ant_pcba_mpp7 {
+		label = "id_ant_pcba_mpp7";
+		reg = <VADC_P_MUX7_1_1>;
+		qcom,pre-scaling = <1 1>;
+	};
+
+	rf_mpp8 {
+		label = "rf_mpp8";
+		reg = <VADC_P_MUX8_1_1>;
+		qcom,pre-scaling = <1 1>;
+	};
+};
+
+&pm8994_rtc {
+	qcom,qpnp-rtc-alarm-pwrup = <1>;
+};
+
+/* ---------------------------------------------------------------------
+ * Regulators
+ * ------------------------------------------------------------------- */
+
+&pm8994_l3 {
+	regulator-min-microvolt = <1100000>;
+	regulator-max-microvolt = <1100000>;
+	qcom,init-voltage = <1100000>;
+};
+
+&pm8994_l13 {
+	regulator-min-microvolt = <2950000>;
+};
+
+/* L14 is unused, the 4.4 tree disables the RPM regulator */
+&rpm_bus {
+	rpm-regulator-ldoa14 {
+		status = "disabled";
+	};
+};
+
+&pm8994_l17 {
+	regulator-min-microvolt = <2600000>;
+	regulator-max-microvolt = <2600000>;
+	qcom,init-voltage = <2600000>;
+};
+
+/* L18: panel VDDIO, 3.3 V */
+&pm8994_l18 {
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	qcom,init-voltage = <3300000>;
+};
+
+&pm8994_l22 {
+	regulator-min-microvolt = <3000000>;
+	qcom,init-voltage = <3000000>;
+};
+
+&pm8994_l27 {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	qcom,init-voltage = <1200000>;
+};
+
+&lab_regulator {
+	qcom,qpnp-lab-max-precharge-time = <300>;
+};
+
+/* ---------------------------------------------------------------------
+ * Charging, fuel gauge, Dash
+ * ------------------------------------------------------------------- */
+
+&usb3 {
+	extcon = <&qpnp_smbcharger>;
+	qcom,check-for-float;
+};
+
+&usb_otg_switch {
+	status = "disabled";
+};
+
+&qpnp_smbcharger {
+	dpdm-supply = <&qusb_phy0>;
+	/* VBUS for Dash and the charger re-detection (see qpnp-smbcharger.c) */
+	io-channels = <&pmi8994_vadc VADC_USBIN>;
+	io-channel-names = "usbin";
+
+	qcom,iterm-ma = <200>;
+	qcom,float-voltage-mv = <4320>;
+	qcom,override-usb-current;
+	/* ibatmax for the temperature regions */
+	qcom,ibatmax-little-cold-ma = <300>;
+	qcom,ibatmax-cool-ma = <400>;
+	qcom,ibatmax-little-cool-ma = <700>;
+	qcom,ibatmax-pre-normal-ma = <1200>;
+	qcom,ibatmax-normal-ma = <1910>;
+	qcom,ibatmax-warm-ma = <700>;
+	/* vbatmax for the temperature regions */
+	qcom,vbatmax-little-cold-mv = <3980>;
+	qcom,vbatmax-cool-mv = <4320>;
+	qcom,vbatmax-little-cool-mv = <4320>;
+	qcom,vbatmax-pre-normal-mv = <4320>;
+	qcom,vbatmax-normal-mv = <4320>;
+	qcom,vbatmax-warm-mv = <4080>;
+	/* vbatdet for the temperature regions */
+	qcom,vbatdet-little-cold-mv = <3700>;
+	qcom,vbatdet-cool-mv = <4100>;
+	qcom,vbatdet-little-cool-mv = <4220>;
+	qcom,vbatdet-pre-normal-mv = <4220>;
+	qcom,vbatdet-normal-mv = <4220>;
+	qcom,vbatdet-warm-mv = <4000>;
+	/* temperature region boundaries */
+	qcom,cold-bat-decidegc = <30>;
+	qcom,little-cold-bat-decidegc = <0>;
+	qcom,cool-bat-decidegc = <50>;
+	qcom,little-cool-bat-decidegc = <120>;
+	qcom,pre-normal-bat-decidegc = <160>;
+	qcom,warm-bat-decidegc = <450>;
+	qcom,hot-bat-decidegc = <530>;
+	qcom,cutoff-voltage-with-charger = <3250>;
+	qcom,thermal-mitigation = <2000 1300 1200 1200>;
+};
+
+&qpnp_fg {
+	qcom,battery-data = <&mtp_batterydata>;
+	/delete-property/ qcom,ext-sense-type;
+	qcom,resume-soc = <99>;
+	qcom,fg-iterm-ma = <200>;
+	qcom,fg-chg-iterm-ma = <165>;
+	qcom,fg-cc-cv-threshold-mv = <4310>;
+	qcom,fg-cutoff-voltage-mv = <3200>;
+	oem,use_external_fg;
+};
+
+&i2c_6 {
+	qcom,clk-freq-out = <100000>;
+	qcom,fs-clk-div = <104>;
+	qcom,high-time-clk-div = <82>;
+
+	bq27541-battery@55 {
+		compatible = "ti,bq27541-battery";
+		reg = <0x55>;
+		op,low-bat-voltage-uv = <3350000>;
+		op,low-bat-capacity = <10>;
+	};
+
+	oneplus_fastcg@26 {
+		compatible = "microchip,oneplus_fastcg";
+		reg = <0x26>;
+		microchip,mcu-en-gpio = <&tlmm 119 0x00>;
+		microchip,usb-sw-gpio = <&tlmm 135 0x00>;
+		microchip,ap-clk = <&tlmm 75 0x00>;
+		microchip,ap-data = <&tlmm 74 0x00>;
+
+		pinctrl-names = "mux_fastchg_active", "mux_fastchg_suspend",
+				"mcu_data_active", "mcu_data_suspend";
+		pinctrl-0 = <&fastchg_active &usb_sw_active &ap_clk_active>;
+		pinctrl-1 = <&usb_sw_suspend &fastchg_suspend &ap_clk_suspend>;
+		pinctrl-2 = <&ap_data_active>;
+		pinctrl-3 = <&ap_data_suspend>;
+
+		/* 4.4 voted through msmbus clocks, 4.14 uses the RPM clocks */
+		clocks = <&clock_rpmcc RPM_SMD_SNOC_A_CLK>,
+			 <&clock_rpmcc RPM_SMD_CNOC_A_CLK>;
+		clock-names = "snoc", "cnoc";
+	};
+};
+
+/* ---------------------------------------------------------------------
+ * Input: touchscreen, capacitive keys, keys, slider, fingerprint
+ * ------------------------------------------------------------------- */
+
+&soc {
+	i2c@75ba000 {
+		/delete-node/ synaptics@20;
+
+		synaptics-rmi-ts@20 {
+			compatible = "synaptics,s3320";
+			reg = <0x20>;
+			interrupt-parent = <&tlmm>;
+			interrupts = <125 0x2008>;
+			synaptics,irq-gpio = <&tlmm 125 0x2008>;
+			synaptics,reset-gpio = <&tlmm 89 0x00>;
+			synaptics,1v8-gpio = <&tlmm 49 0x00>;
+			synaptics,tx-rx-num = <16 28>;
+			synaptics,display-coords = <1080 1920>;
+			vdd_2v8-supply = <&pm8994_l22>;
+			vcc_i2c_1v8-supply = <&pm8994_s4>;
+			oem,support_hw_poweroff;
+			pinctrl-names = "pmx_ts_active", "pmx_ts_suspend";
+			pinctrl-0 = <&ts_active>;
+			pinctrl-1 = <&ts_suspend>;
+		};
+	};
+
+	/* Type-C controllers: one of the three is fitted */
+	i2c@75b5000 {
+		fusb301@21 {
+			compatible = "fusb301";
+			reg = <0x21>;
+			fusb301,ID-gpio = <&pmi8994_gpios 6 0>;
+			fusb301,irq-gpio = <&pmi8994_gpios 5 0>;
+		};
+
+		tusb320@60 {
+			compatible = "tusb320";
+			reg = <0x60>;
+			tusb320,ID-gpio = <&pmi8994_gpios 6 0>;
+			tusb320,irq-gpio = <&pmi8994_gpios 5 0>;
+		};
+
+		ptn5150@1d {
+			compatible = "ptn5150";
+			reg = <0x1d>;
+			ptn5150,ID-gpio = <&pmi8994_gpios 6 0>;
+			ptn5150,irq-gpio = <&pmi8994_gpios 5 0>;
+		};
+	};
+
+	tri_state_key {
+		compatible = "oneplus,tri-state-key";
+		interrupt-parent = <&tlmm>;
+		tristate,gpio_key1 = <&pm8994_gpios 6 0>;
+		tristate,gpio_key2 = <&pm8994_gpios 4 0>;
+		tristate,gpio_key3 = <&pm8994_gpios 5 0>;
+	};
+
+	fpc_fpc1020 {
+		compatible = "fpc,fpc1020";
+		interrupt-parent = <&tlmm>;
+		fpc,reset-gpio = <&tlmm 86 0>;
+		fpc,irq-gpio = <&tlmm 95 0>;
+		fpc,gpio_id0 = <&tlmm 25 0>;
+		fpc,gpio_id1 = <&tlmm 143 0>;
+		fpc,gpio_1V8_EN = <&tlmm 14 0x00>;
+	};
+
+	/delete-node/ gpio_keys;
+
+	gpio_keys {
+		compatible = "gpio-keys";
+		input-name = "gpio-keys";
+
+		vol_up {
+			label = "volume_up";
+			gpios = <&pm8994_gpios 3 0x1>;
+			linux,input-type = <1>;
+			linux,code = <115>;
+			debounce-interval = <15>;
+		};
+
+		vol_down {
+			label = "volume_down";
+			gpios = <&pm8994_gpios 2 0x1>;
+			linux,input-type = <1>;
+			linux,code = <114>;
+			debounce-interval = <15>;
+		};
+
+		hallsensor_key {
+			label = "hallsensor_key";
+			gpios = <&tlmm 124 1>;
+			interrupt-parent = <&tlmm>;
+			interrupts = <124 0x0>;
+			linux,input-type = <5>;
+			linux,code = <0>;
+			gpio-key,wakeup;
+			debounce-interval = <15>;
+		};
+	};
+
+	qcom,qbt1000 {
+		status = "disabled";
+	};
+
+	/* msm8996.dtsi references these, Sony's board files define stubs too */
+	pcie1: qcom,pcie@00608000 {
+		status = "disabled";
+	};
+
+	pcie2: qcom,pcie@00610000 {
+		status = "disabled";
+	};
+
+	/* BLSP1 QUP3, only defined in Sony's Tone board files */
+	i2c_3: i2c@7577000 {
+		compatible = "qcom,i2c-msm-v2";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		reg-names = "qup_phys_addr";
+		reg = <0x7577000 0x1000>;
+		interrupt-names = "qup_irq";
+		interrupts = <0 97 0>;
+		dmas = <&dma_blsp1 16 32 0x20000020 0x20>,
+			<&dma_blsp1 17 32 0x20000020 0x20>;
+		dma-names = "tx", "rx";
+		qcom,master-id = <86>;
+		qcom,clk-freq-out = <100000>;
+		qcom,clk-freq-in = <19200000>;
+		qcom,fs-clk-div = <104>;
+		qcom,high-time-clk-div = <82>;
+		clock-names = "iface_clk", "core_clk";
+		clocks = <&clock_gcc GCC_BLSP1_AHB_CLK>,
+			<&clock_gcc GCC_BLSP1_QUP3_I2C_APPS_CLK>;
+		pinctrl-names = "i2c_active", "i2c_sleep";
+		pinctrl-0 = <&i2c_3_active>;
+		pinctrl-1 = <&i2c_3_sleep>;
+
+		tfa9890@36 {
+			compatible = "nxp,tfa9890";
+			reg = <0x36>;
+			reset_gpio = <&tlmm 16 0>;
+		};
+	};
+};
+
+&i2c_8 {
+	qcom,disable-dma;
+
+	/* Sony/QTI use qcom,nq-nci here, the OnePlus 3 has its own pn544 driver */
+	/delete-node/ nq@28;
+
+	synaptics-rmi-ts@20 {
+		compatible = "HWK,synaptics,s1302";
+		reg = <0x20>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <132 0x2008>;
+		synaptics,irq-gpio = <&tlmm 132 0x2008>;
+		synaptics,reset-gpio = <&tlmm 76 0x00>;
+		vdd_2v8-supply = <&pm8994_l13>;
+		vcc_i2c_1v8-supply = <&pm8994_s4>;
+		/* don't report keys while the panel is covered during ESD tests */
+		oem,cover_reject;
+		pinctrl-names = "pmx_tk_active", "pmx_tk_suspend";
+		pinctrl-0 = <&tk_active>;
+		pinctrl-1 = <&tk_suspend>;
+	};
+
+	/* NXP PN65T: PN548 NFC controller and P61 secure element */
+	nq@28 {
+		compatible = "nxp,pn544";
+		reg = <0x28>;
+		nxp,pn544-irq = <&tlmm 9 0x00>;
+		nxp,pn544-ven = <&tlmm 94 0x00>;
+		nxp,pn544-fw-dwnld = <&tlmm 12 0x00>;
+		nxp,pn544-ese-pwr = <&pm8994_gpios 7 0x00>;
+		nxp,pn544-clk-gpio = <&pm8994_gpios 10 0x00>;
+		interrupt-parent = <&tlmm>;
+		qcom,clk-src = "BBCLK2";
+		interrupts = <9 0>;
+		interrupt-names = "nfc_irq";
+		clocks = <&clock_rpmcc RPM_SMD_BB_CLK2_PIN>;
+		clock-names = "ref_clk";
+		/* L9 belongs to the modem (SIM), don't touch it from here */
+		nfc_voltage_s4-supply = <&pm8994_s4>;
+	};
+};
+
+&spi_0 {
+	p61-nxp-nfc@1 {
+		compatible = "nxp,p61";
+		reg = <1>;
+		nxp,p61-irq = <&tlmm 34 0x00>;
+		nxp,p61-rst = <&tlmm 21 0x00>;
+		spi-max-frequency = <19200000>;
+		spi-cs-high;
+		interrupt-parent = <&tlmm>;
+		interrupts = <34 0>;
+	};
+};
+
+/* ---------------------------------------------------------------------
+ * Haptics, LEDs, flash
+ * ------------------------------------------------------------------- */
+
+&pmi8994_haptics {
+	status = "okay";
+	qcom,actuator-type = <1>;
+	qcom,vmax-mv = <2700>;
+};
+
+/*
+ * The 4.4 tree drove the notification LED with leds-qpnp and its LUT
+ * blink patterns. 4.14 has the tri-led on top of the LPG PWMs instead
+ * (pmi8994_rgb_led, red/green/blue, "timer" trigger). The 4.4 node with
+ * qcom,rgb-sync and the duty-pct tables has no equivalent there.
+ */
+
+/* The capacitive key backlight on PMI8994 MPP4 used leds-qpnp too */
+
+&pmi8994_wled {
+	status = "disabled";
+};
+
+&flash_led {
+	qcom,follow-otst2-rb-disabled;
+};
+
+&pmi8994_flash0 {
+	qcom,current = <507>;
+};
+
+&pmi8994_flash1 {
+	qcom,current = <507>;
+};
+
+&pmi8994_torch0 {
+	qcom,current = <48>;
+};
+
+&pmi8994_torch1 {
+	qcom,current = <48>;
+};
+
+&pmi8994_switch {
+	qcom,current = <507>;
+};
+
+/* ---------------------------------------------------------------------
+ * Audio: TFA9890 speaker amplifier on QUAT MI2S, WCD9335 for the rest
+ * ------------------------------------------------------------------- */
+
+/* The TFA9890 itself sits on i2c_3, see above */
+
+&dai_mi2s_quat {
+	qcom,msm-mi2s-rx-lines = <1>;	/* SD0 */
+	qcom,msm-mi2s-tx-lines = <2>;	/* SD1 */
+	qcom,msm-mi2s-slave = <0>;
+	qcom,msm-mi2s-ext-mclk = <0>;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&quat_mi2s_active &quat_mi2s_sd0_active
+		     &quat_tdm_dout_active>;
+	pinctrl-1 = <&quat_mi2s_sleep &quat_mi2s_sd0_sleep
+		     &quat_tdm_dout_sleep>;
+};
+
+&snd_card_9335 {
+	qcom,audio-routing =
+		"AIF4 VI", "MCLK",
+		"RX_BIAS", "MCLK",
+		"MADINPUT", "MCLK",
+		"hifi amp", "LINEOUT1",
+		"hifi amp", "LINEOUT2",
+		"AMIC2", "MIC BIAS2",
+		"MIC BIAS2", "Headset Mic",
+		"AMIC4", "MIC BIAS1",
+		"MIC BIAS1", "Primary Mic",
+		"AMIC5", "MIC BIAS3",
+		"MIC BIAS3", "Noise Mic";
+
+	qcom,msm-mbhc-hphl-swh = <1>;
+	qcom,msm-mbhc-gnd-swh = <1>;
+
+	/* Sony's list plus QUAT MI2S for the TFA9890 */
+	asoc-cpu = <&dai_pri_auxpcm>, <&dai_sec_auxpcm>, <&dai_hdmi>, <&dai_mi2s>,
+			<&sb_0_rx>, <&sb_0_tx>, <&sb_1_rx>, <&sb_1_tx>,
+			<&sb_2_rx>, <&sb_2_tx>, <&sb_3_rx>, <&sb_3_tx>,
+			<&sb_4_rx>, <&sb_4_tx>, <&sb_5_tx>, <&afe_pcm_rx>,
+			<&afe_pcm_tx>, <&afe_proxy_rx>, <&afe_proxy_tx>,
+			<&incall_record_rx>, <&incall_record_tx>,
+			<&incall_music_rx>, <&incall_music2_rx>,
+			<&sb_5_rx>, <&sb_6_rx>, <&dai_mi2s_quat>;
+	asoc-cpu-names = "msm-dai-q6-auxpcm.1", "msm-dai-q6-auxpcm.2",
+			"msm-dai-q6-hdmi.8", "msm-dai-q6-mi2s.2",
+			"msm-dai-q6-dev.16384", "msm-dai-q6-dev.16385",
+			"msm-dai-q6-dev.16386", "msm-dai-q6-dev.16387",
+			"msm-dai-q6-dev.16388", "msm-dai-q6-dev.16389",
+			"msm-dai-q6-dev.16390", "msm-dai-q6-dev.16391",
+			"msm-dai-q6-dev.16392", "msm-dai-q6-dev.16393",
+			"msm-dai-q6-dev.16395", "msm-dai-q6-dev.224",
+			"msm-dai-q6-dev.225", "msm-dai-q6-dev.241",
+			"msm-dai-q6-dev.240", "msm-dai-q6-dev.32771",
+			"msm-dai-q6-dev.32772", "msm-dai-q6-dev.32773",
+			"msm-dai-q6-dev.32770", "msm-dai-q6-dev.16394",
+			"msm-dai-q6-dev.16396", "msm-dai-q6-mi2s.3";
+
+	/* no HPH enable GPIOs, no US/Euro switch and no WSA881x speakers */
+	/delete-property/ qcom,hph-en1-gpio;
+	/delete-property/ qcom,hph-en0-gpio;
+	/delete-property/ qcom,us-euro-gpios;
+	/delete-property/ qcom,wsa-max-devs;
+	/delete-property/ qcom,wsa-devs;
+	/delete-property/ qcom,wsa-aux-dev-prefix;
+};
+
+&clock_audio {
+	/delete-property/ pinctrl-0;
+	/delete-property/ pinctrl-1;
+};
+
+&slim_msm {
+	tasha_codec {
+		qcom,cdc-micbias2-mv = <2700>;
+	};
+};
+
+&cdc_reset_active {
+	config {
+		/delete-property/ bias-pull-down;
+		bias-disable;
+	};
+};
+
+/* ---------------------------------------------------------------------
+ * USB, PCIe, misc
+ * ------------------------------------------------------------------- */
+
+&qusb_phy0 {
+	qcom,qusb-phy-init-seq = <0x10 0x80
+				  0x03 0x84
+				  0x83 0x88
+				  0xc7 0x8c
+				  0x30 0x08
+				  0x79 0x0c
+				  0x21 0x10
+				  0x14 0x9c
+				  0x80 0x04
+				  0x9f 0x1c
+				  0x00 0x18>;
+};
+
+&qusb_phy1 {
+	status = "disabled";
+};
+
+/*
+ * PCIe0 carries the QCA6174 (Sony's 4.14 base only has PCIe0). cnss2
+ * needs the qcom,pci-msm controller instead of Sony's upstream
+ * qcom,pcie-msm8996 node, see docs/kernel-4.14-port.md (WLAN).
+ */
+
+&wdog {
+	qcom,bark-time = <11000>;
+};
+
+/* ---------------------------------------------------------------------
+ * TLMM pin states
+ * ------------------------------------------------------------------- */
+
+&tlmm {
+	mdss_exits_active: mdss_exits_active {
+		mux {
+			pins = "gpio33";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio33";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
+	mdss_exits_suspend: mdss_exits_suspend {
+		mux {
+			pins = "gpio33";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio33";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
+	mdss_err_active: mdss_err_active {
+		mux {
+			pins = "gpio24";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio24";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
+	mdss_err_suspend: mdss_err_suspend {
+		mux {
+			pins = "gpio24";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio24";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
+	oneplus_fastchg {
+		fastchg_active: fastchg_active {
+			mux {
+				pins = "gpio119";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio119";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+		};
+
+		fastchg_suspend: fastchg_suspend {
+			mux {
+				pins = "gpio119";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio119";
+				drive-strength = <2>;
+				bias-disable;
+			};
+		};
+
+		usb_sw_active: usb_sw_active {
+			mux {
+				pins = "gpio135";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio135";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+		};
+
+		usb_sw_suspend: usb_sw_suspend {
+			mux {
+				pins = "gpio135";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio135";
+				drive-strength = <2>;
+				bias-disable;
+			};
+		};
+
+		ap_clk_active: ap_clk_active {
+			mux {
+				pins = "gpio75";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio75";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+		};
+
+		ap_clk_suspend: ap_clk_suspend {
+			mux {
+				pins = "gpio75";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio75";
+				drive-strength = <2>;
+				bias-disable;
+			};
+		};
+
+		ap_data_active: ap_data_active {
+			mux {
+				pins = "gpio74";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio74";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+		};
+
+		ap_data_suspend: ap_data_suspend {
+			mux {
+				pins = "gpio74";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio74";
+				drive-strength = <2>;
+				bias-disable;
+			};
+		};
+	};
+
+	tk_mux {
+		tk_active: tk_active {
+			mux {
+				pins = "gpio14", "gpio76", "gpio132";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio14", "gpio76", "gpio132";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+		};
+
+		tk_suspend: tk_suspend {
+			mux {
+				pins = "gpio14", "gpio76", "gpio132";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio14", "gpio76", "gpio132";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+		};
+	};
+
+	i2c_3 {
+		i2c_3_active: i2c_3_active {
+			mux {
+				pins = "gpio47", "gpio48";
+				function = "blsp_i2c3";
+			};
+			config {
+				pins = "gpio47", "gpio48";
+				drive-strength = <2>;
+				bias-disable;
+			};
+		};
+
+		i2c_3_sleep: i2c_3_sleep {
+			mux {
+				pins = "gpio47", "gpio48";
+				function = "blsp_i2c3";
+			};
+			config {
+				pins = "gpio47", "gpio48";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
+		};
+	};
+};
+
+/* S3320: reset 89, IRQ 125, 1.8 V enable 49 */
+&ts_active {
+	mux {
+		pins = "gpio89", "gpio125", "gpio49";
+	};
+	config {
+		pins = "gpio89", "gpio125", "gpio49";
+	};
+};
+
+&ts_suspend {
+	mux {
+		pins = "gpio89", "gpio125", "gpio49";
+	};
+	config {
+		pins = "gpio89", "gpio125", "gpio49";
+	};
+};
+
+&i2c_8_active {
+	config {
+		drive-strength = <16>;
+	};
+};
+
+&i2c_8_sleep {
+	config {
+		drive-strength = <16>;
+	};
+};
+
+&spi_0_active {
+	config {
+		/delete-property/ bias-disable;
+		bias-pull-up;
+	};
+};
+
+&spi_0_sleep {
+	config {
+		/delete-property/ bias-disable;
+		bias-pull-up;
+	};
+};
+
+&spi_0_cs_active {
+	mux {
+		pins = "gpio90";
+	};
+	config {
+		pins = "gpio90";
+	};
+};
+
+&spi_0_cs_sleep {
+	mux {
+		pins = "gpio90";
+		function = "gpio";
+	};
+	config {
+		pins = "gpio90";
+		/delete-property/ bias-pull-up;
+		bias-disable;
+	};
+};
