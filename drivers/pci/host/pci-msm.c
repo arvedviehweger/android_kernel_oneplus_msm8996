@@ -53,9 +53,18 @@
 
 #define PCIE_VENDOR_ID_QCOM		0x17cb
 
+#ifdef CONFIG_ARCH_MSM8996
+/* MSM8996 has the older PARF/DBI layout, as in the 4.4 driver */
+#define PCIE20_L1SUB_CONTROL1		0x158
+#define PCIE20_PARF_DBI_BASE_ADDR	0x168
+#define PCIE20_PARF_SLV_ADDR_SPACE_SIZE	0x16C
+/* 14nm QMP common block ready status */
+#define PCIE_COM_PCS_READY_STATUS	0x448
+#else
 #define PCIE20_L1SUB_CONTROL1		0x1E4
 #define PCIE20_PARF_DBI_BASE_ADDR       0x350
 #define PCIE20_PARF_SLV_ADDR_SPACE_SIZE 0x358
+#endif
 
 #define PCIE_GEN3_SPCIE_CAP			0x0154
 #define PCIE_GEN3_GEN2_CTRL			0x080c
@@ -637,6 +646,8 @@ struct msm_pcie_dev_t {
 	bool				pending_ep_reg;
 	u32				phy_len;
 	struct msm_pcie_phy_info_t	*phy_sequence;
+	u32				port_phy_len;
+	struct msm_pcie_phy_info_t	*port_phy_sequence;
 	u32				sid_info_len;
 	struct msm_pcie_sid_info_t	*sid_info;
 	u32		ep_shadow[MAX_DEVICE_NUM][PCIE_CONF_SPACE_DW];
@@ -1014,8 +1025,37 @@ static void pcie_phy_init(struct msm_pcie_dev_t *dev)
 	}
 }
 
+/*
+ * Second part of the PHY init for PHYs with a common block and per port
+ * blocks (MSM8996): the port is programmed once the common block is ready,
+ * as the 4.4 driver did.
+ */
+static void pcie_pcs_port_phy_init(struct msm_pcie_dev_t *dev)
+{
+	struct msm_pcie_phy_info_t *phy_seq = dev->port_phy_sequence;
+	int i = dev->port_phy_len;
+
+	if (!phy_seq)
+		return;
+
+	PCIE_DBG(dev, "RC%d: Initializing PCIe PHY port\n", dev->rc_idx);
+
+	while (i--) {
+		msm_pcie_write_reg(dev->phy, phy_seq->offset, phy_seq->val);
+		if (phy_seq->delay)
+			usleep_range(phy_seq->delay, phy_seq->delay + 1);
+		phy_seq++;
+	}
+}
+
 static bool pcie_phy_is_ready(struct msm_pcie_dev_t *dev)
 {
+#ifdef CONFIG_ARCH_MSM8996
+	/* with a port sequence, wait for the common block like on 4.4 */
+	if (dev->port_phy_sequence)
+		return readl_relaxed(dev->phy + PCIE_COM_PCS_READY_STATUS) &
+			BIT(0);
+#endif
 	if (readl_relaxed(dev->phy + dev->phy_status_offset) & BIT(6))
 		return false;
 	else
@@ -3538,6 +3578,22 @@ static int msm_pcie_get_resources(struct msm_pcie_dev_t *dev,
 	}
 
 	size = 0;
+	of_get_property(pdev->dev.of_node, "qcom,port-phy-sequence", &size);
+	if (size) {
+		dev->port_phy_sequence = devm_kzalloc(&pdev->dev, size,
+						      GFP_KERNEL);
+		if (!dev->port_phy_sequence) {
+			ret = -ENOMEM;
+			goto out;
+		}
+		dev->port_phy_len = size / sizeof(*dev->port_phy_sequence);
+		of_property_read_u32_array(pdev->dev.of_node,
+			"qcom,port-phy-sequence",
+			(unsigned int *)dev->port_phy_sequence,
+			size / sizeof(dev->port_phy_sequence->offset));
+	}
+
+	size = 0;
 	of_get_property(pdev->dev.of_node, "iommu-map", &size);
 	if (size) {
 		/* iommu map structure */
@@ -3825,8 +3881,10 @@ static int msm_pcie_enable(struct msm_pcie_dev_t *dev, u32 options)
 			goto clk_fail;
 	}
 
-	/* configure PCIe to RC mode */
+#ifndef CONFIG_ARCH_MSM8996
+	/* configure PCIe to RC mode (MSM8996 has no such register) */
 	msm_pcie_write_reg(dev->parf, PCIE20_PARF_DEVICE_TYPE, 0x4);
+#endif
 
 	/* enable l1 mode, clear bit 5 (REQ_NOT_ENTR_L1) */
 	if (dev->l1_supported)
@@ -3921,6 +3979,8 @@ static int msm_pcie_enable(struct msm_pcie_dev_t *dev, u32 options)
 		pcie_phy_dump(dev);
 		goto link_fail;
 	}
+
+	pcie_pcs_port_phy_init(dev);
 
 	if (dev->ep_latency)
 		usleep_range(dev->ep_latency * 1000, dev->ep_latency * 1000);

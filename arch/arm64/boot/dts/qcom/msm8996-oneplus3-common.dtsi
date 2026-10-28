@@ -733,10 +733,250 @@
 };
 
 /*
- * PCIe0 carries the QCA6174 (Sony's 4.14 base only has PCIe0). cnss2
- * needs the qcom,pci-msm controller instead of Sony's upstream
- * qcom,pcie-msm8996 node, see docs/kernel-4.14-port.md (WLAN).
+ * PCIe0 carries the QCA6174 WLAN. Sony's 4.14 base runs it with the
+ * upstream driver (qcom,pcie-msm8996 + the QMP PHY driver), but cnss2 needs
+ * the qcom,pci-msm controller, as on 4.4. The PHY sequences are the
+ * MSM8996 v3 values the 4.4 driver had built in (common block, then port 0
+ * once the common block is ready).
  */
+&{/soc/phy@34000} {
+	status = "disabled";
+};
+
+/delete-node/ &pcie0;
+
+&soc {
+	pcie0: qcom,pcie@600000 {
+		compatible = "qcom,pci-msm";
+		cell-index = <0>;
+
+		reg = <0x00600000 0x2000>,
+		      <0x00034000 0x4000>,
+		      <0x0c000000 0xf1d>,
+		      <0x0c000f20 0xa8>,
+		      <0x0c100000 0x100000>,
+		      <0x0c200000 0x100000>,
+		      <0x0c300000 0xd00000>;
+		reg-names = "parf", "phy", "dm_core", "elbi",
+			    "conf", "io", "bars";
+
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges = <0x01000000 0x0 0x0c200000 0x0c200000 0x0 0x100000>,
+			 <0x02000000 0x0 0x0c300000 0x0c300000 0x0 0xd00000>;
+
+		interrupt-parent = <&pcie0>;
+		interrupts = <0 1 2 3 4 5 6 7 8 9 10 11>;
+		interrupt-names = "int_msi", "int_a", "int_b", "int_c", "int_d",
+				  "int_pls_pme", "int_pme_legacy", "int_pls_err",
+				  "int_aer_legacy", "int_pls_link_up",
+				  "int_pls_link_down", "int_bridge_flush_n";
+		#interrupt-cells = <1>;
+		interrupt-map-mask = <0 0 0 0xffffffff>;
+		interrupt-map = <0 0 0 0 &intc 0 405 0
+				 0 0 0 1 &intc 0 244 0
+				 0 0 0 2 &intc 0 245 0
+				 0 0 0 3 &intc 0 247 0
+				 0 0 0 4 &intc 0 248 0
+				 0 0 0 5 &intc 0 249 0
+				 0 0 0 6 &intc 0 250 0
+				 0 0 0 7 &intc 0 251 0
+				 0 0 0 8 &intc 0 252 0
+				 0 0 0 9 &intc 0 253 0
+				 0 0 0 10 &intc 0 254 0
+				 0 0 0 11 &intc 0 255 0>;
+
+		msi-parent = <&pcie0_msi>;
+
+		qcom,phy-sequence = <0x0404 0x01 0x00
+				0x0034 0x1c 0x00
+				0x0038 0x10 0x00
+				0x0174 0x33 0x00
+				0x0194 0x06 0x00
+				0x00c8 0x42 0x00
+				0x0128 0x00 0x00
+				0x0144 0xff 0x00
+				0x0148 0x1f 0x00
+				0x0178 0x01 0x00
+				0x019c 0x01 0x00
+				0x018c 0x00 0x00
+				0x0184 0x0a 0x00
+				0x000c 0x09 0x00
+				0x00d0 0x82 0x00
+				0x00e4 0x03 0x00
+				0x00e0 0x55 0x00
+				0x00dc 0x55 0x00
+				0x0054 0x00 0x00
+				0x0050 0x1a 0x00
+				0x004c 0x0a 0x00
+				0x0174 0x33 0x00
+				0x003c 0x02 0x00
+				0x0040 0x1f 0x00
+				0x00ac 0x04 0x00
+				0x0078 0x0b 0x00
+				0x0084 0x16 0x00
+				0x0090 0x28 0x00
+				0x010c 0x00 0x00
+				0x0108 0x80 0x00
+				0x0010 0x01 0x00
+				0x001c 0x31 0x00
+				0x0020 0x01 0x00
+				0x0014 0x02 0x00
+				0x0018 0x00 0x00
+				0x0024 0x2f 0x00
+				0x0028 0x19 0x00
+				0x00c4 0x15 0x00
+				0x0070 0x0f 0x00
+				0x0048 0x0f 0x00
+				0x0074 0x19 0x00
+				0x0038 0x10 0x00
+				0x0178 0x00 0x00
+				0x00c4 0x40 0x00
+				0x0400 0x00 0x00
+				0x0408 0x03 0x00>;
+
+		qcom,port-phy-sequence = <0x1068 0x45 0x00
+				0x1094 0x06 0x00
+				0x1310 0x1c 0x00
+				0x1318 0x17 0x00
+				0x12d8 0x01 0x00
+				0x12dc 0x00 0x00
+				0x12e0 0xdb 0x00
+				0x1320 0x18 0x00
+				0x121c 0x04 0x00
+				0x1210 0x04 0x00
+				0x1458 0x4c 0x00
+				0x14a0 0x00 0x00
+				0x14a4 0x01 0x00
+				0x14a8 0x05 0x00
+				0x1248 0x4b 0x00
+				0x131c 0x14 0x00
+				0x1454 0x05 0x00
+				0x1404 0x02 0x00
+				0x146c 0x00 0x00
+				0x1460 0xa3 0x00
+				0x1318 0x19 0x00
+				0x1428 0x0e 0x00
+				0x1404 0x03 0x0a
+				0x1400 0x00 0x00
+				0x1408 0x0a 0x00>;
+
+		/* port 0 PCS_STATUS / POWER_DOWN_CONTROL (see pci-msm.c) */
+		qcom,phy-status-offset = <0x1574>;
+		qcom,phy-power-down-offset = <0x1404>;
+		qcom,pcie-phy-ver = <3>;
+
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&pcie0_clkreq_default &pcie0_perst_default
+			     &pcie0_wake_default>;
+		pinctrl-1 = <&pcie0_clkreq_sleep &pcie0_perst_default
+			     &pcie0_wake_sleep>;
+
+		perst-gpio = <&tlmm 35 0>;
+		wake-gpio = <&tlmm 37 0>;
+
+		gdsc-smmu-supply = <&gdsc_aggre0_noc>;
+		gdsc-vdd-supply = <&gdsc_pcie_0>;
+		vreg-1.8-supply = <&pm8994_l12>;
+		vreg-0.9-supply = <&pm8994_l28>;
+		vreg-cx-supply = <&pm8994_s1_corner>;
+
+		qcom,vreg-0.9-voltage-level = <925000 925000 24000>;
+		qcom,vreg-cx-voltage-level = <7 4 0>;
+
+		qcom,ep-latency = <10>;
+		qcom,slv-addr-space-size = <0x1000000>;
+		qcom,boot-option = <0x1>;
+
+		linux,pci-domain = <0>;
+
+		qcom,msm-bus,name = "pcie0";
+		qcom,msm-bus,num-cases = <2>;
+		qcom,msm-bus,num-paths = <1>;
+		qcom,msm-bus,vectors-KBps =
+				<45 512 0 0>,
+				<45 512 500 800>;
+
+		clocks = <&clock_gcc GCC_PCIE_0_PIPE_CLK>,
+			 <&clock_rpmcc RPM_SMD_LN_BB_CLK>,
+			 <&clock_gcc GCC_PCIE_0_AUX_CLK>,
+			 <&clock_gcc GCC_PCIE_0_CFG_AHB_CLK>,
+			 <&clock_gcc GCC_PCIE_0_MSTR_AXI_CLK>,
+			 <&clock_gcc GCC_PCIE_0_SLV_AXI_CLK>,
+			 <&clock_gcc GCC_PCIE_CLKREF_CLK>,
+			 <&clock_gcc GCC_SMMU_AGGRE0_AXI_CLK>,
+			 <&clock_gcc GCC_PCIE_PHY_CFG_AHB_CLK>,
+			 <&clock_gcc GCC_PCIE_PHY_AUX_CLK>;
+		clock-names = "pcie_0_pipe_clk", "pcie_0_ref_clk_src",
+			      "pcie_0_aux_clk", "pcie_0_cfg_ahb_clk",
+			      "pcie_0_mstr_axi_clk", "pcie_0_slv_axi_clk",
+			      "pcie_0_ldo", "pcie_0_smmu_clk",
+			      "pcie_phy_cfg_ahb_clk", "pcie_phy_aux_clk";
+		/* pipe, then the 13 entries of the 4.14 clock table */
+		max-clock-frequency-hz = <0>, <0>, <1010526>, <0>, <0>, <0>,
+					 <0>, <0>, <0>, <0>, <0>, <0>, <0>, <0>;
+
+		resets = <&clock_gcc GCC_PCIE_0_BCR>,
+			 <&clock_gcc GCC_PCIE_PHY_BCR>,
+			 <&clock_gcc GCC_PCIE_PHY_COM_BCR>,
+			 <&clock_gcc GCC_PCIE_PHY_NOCSR_COM_PHY_BCR>,
+			 <&clock_gcc GCC_PCIE_0_PHY_BCR>;
+		reset-names = "pcie_0_core_reset", "pcie_phy_reset",
+			      "pcie_phy_com_reset", "pcie_phy_nocsr_com_phy_reset",
+			      "pcie_0_phy_reset";
+
+		pcie_rc0: pcie_rc0 {
+			#address-cells = <3>;
+			#size-cells = <2>;
+			reg = <0 0 0 0 0>;
+		};
+	};
+
+	/* MSIs through the GIC SETSPI doorbell, SPI 512-543 as on 4.4 */
+	pcie0_msi: qcom,pcie0_msi@9bd0040 {
+		compatible = "qcom,pci-msi";
+		msi-controller;
+		reg = <0x09bd0040 0x0>;
+		interrupt-parent = <&intc>;
+		interrupts = <<GIC_SPI 512 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 513 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 514 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 515 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 516 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 517 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 518 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 519 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 520 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 521 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 522 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 523 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 524 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 525 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 526 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 527 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 528 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 529 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 530 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 531 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 532 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 533 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 534 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 535 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 536 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 537 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 538 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 539 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 540 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 541 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 542 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 543 IRQ_TYPE_EDGE_RISING>>;
+	};
+
+	qcom,cnss {
+		/* the OnePlus 3 has no WLAN antenna switch on L18 */
+		/delete-property/ wlan-ant-switch-supply;
+	};
+};
 
 &wdog {
 	qcom,bark-time = <11000>;
