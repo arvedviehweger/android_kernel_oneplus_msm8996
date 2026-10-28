@@ -170,6 +170,8 @@ struct drm_panel_esd_config {
 	u32 groups;
 };
 
+struct dsi_panel_livedisplay;
+
 struct dsi_panel {
 	const char *name;
 	const char *type;
@@ -217,6 +219,8 @@ struct dsi_panel {
 
 	bool sync_broadcast_en;
 	int power_mode;
+
+	struct dsi_panel_livedisplay *livedisplay;
 
 #ifdef CONFIG_DRM_SDE_SPECIFIC_PANEL
 	struct panel_specific_pdata *spec_pdata;
@@ -315,6 +319,13 @@ int dsi_panel_unprepare(struct dsi_panel *panel);
 int dsi_panel_post_unprepare(struct dsi_panel *panel);
 
 int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl);
+
+int dsi_panel_tx_cmds(struct dsi_panel *panel, struct dsi_panel_cmd_set *set);
+
+int dsi_panel_parse_raw_cmd_set(struct dsi_panel_cmd_set *set,
+				const char *data, u32 length);
+
+void dsi_panel_free_cmd_set(struct dsi_panel_cmd_set *set);
 
 int dsi_panel_update_pps(struct dsi_panel *panel);
 

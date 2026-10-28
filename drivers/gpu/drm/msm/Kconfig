@@ -71,6 +71,15 @@ config DRM_MSM_DSI_STAGING
 	  Interface and DSI stands for Display Serial Interface which powers
 	  the primary display of your mobile device.
 
+config DRM_MSM_DSI_LIVEDISPLAY
+	bool "LiveDisplay panel features for the DSI staging driver"
+	depends on DRM_MSM_DSI_STAGING
+	help
+	  Sends the cm,mdss-livedisplay-* panel commands (high brightness
+	  mode, sRGB, DCI-P3, CABC) and exposes them as sysfs nodes on the
+	  DSI connector (/sys/class/drm/card0-DSI-1/) for the LineageOS
+	  LiveDisplay HAL.
+
 config DSI_PARSER
 	bool "Enable DSI panel configuration parser"
 	depends on DYNAMIC_DEBUG

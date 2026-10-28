@@ -22,6 +22,7 @@
 #include "dsi_panel.h"
 #include "dsi_ctrl_hw.h"
 #include "dsi_parser.h"
+#include "dsi_panel_livedisplay.h"
 
 #ifdef CONFIG_DRM_SDE_SPECIFIC_PANEL
 #include "somc_panel/somc_panel_exts.h"
@@ -608,28 +609,31 @@ static int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 				enum dsi_cmd_set_type type)
 #endif /* CONFIG_DRM_SDE_SPECIFIC_PANEL */
 {
-	int rc = 0, i = 0;
-	ssize_t len;
-	struct dsi_cmd_desc *cmds;
-	u32 count;
-	enum dsi_cmd_set_state state;
 	struct dsi_display_mode *mode;
-	const struct mipi_dsi_host_ops *ops = panel->host->ops;
 
 	if (!panel || !panel->cur_mode)
 		return -EINVAL;
 
 	mode = panel->cur_mode;
 
-	cmds = mode->priv_info->cmd_sets[type].cmds;
-	count = mode->priv_info->cmd_sets[type].count;
-	state = mode->priv_info->cmd_sets[type].state;
-
-	if (count == 0) {
+	if (mode->priv_info->cmd_sets[type].count == 0) {
 		pr_debug("[%s] No commands to be sent for state(%d)\n",
 			 panel->name, type);
-		goto error;
+		return 0;
 	}
+
+	return dsi_panel_tx_cmds(panel, &mode->priv_info->cmd_sets[type]);
+}
+
+int dsi_panel_tx_cmds(struct dsi_panel *panel, struct dsi_panel_cmd_set *set)
+{
+	int rc = 0, i = 0;
+	ssize_t len;
+	struct dsi_cmd_desc *cmds = set->cmds;
+	u32 count = set->count;
+	enum dsi_cmd_set_state state = set->state;
+	enum dsi_cmd_set_type type = set->type;
+	const struct mipi_dsi_host_ops *ops = panel->host->ops;
 
 	for (i = 0; i < count; i++) {
 		if (state == DSI_CMD_SET_STATE_LP)
@@ -1960,6 +1964,41 @@ static int dsi_panel_alloc_cmd_packets(struct dsi_panel_cmd_set *cmd,
 
 	cmd->count = packet_count;
 	return 0;
+}
+
+int dsi_panel_parse_raw_cmd_set(struct dsi_panel_cmd_set *set,
+				const char *data, u32 length)
+{
+	u32 packet_count = 0;
+	int rc;
+
+	rc = dsi_panel_get_cmd_pkt_count(data, length, &packet_count);
+	if (rc)
+		return rc;
+	if (!packet_count)
+		return -EINVAL;
+
+	rc = dsi_panel_alloc_cmd_packets(set, packet_count);
+	if (rc)
+		return rc;
+
+	rc = dsi_panel_create_cmd_packets(data, length, packet_count,
+					  set->cmds);
+	if (rc) {
+		dsi_panel_dealloc_cmd_packets(set);
+		set->cmds = NULL;
+		set->count = 0;
+	}
+
+	return rc;
+}
+
+void dsi_panel_free_cmd_set(struct dsi_panel_cmd_set *set)
+{
+	dsi_panel_destroy_cmd_packets(set);
+	dsi_panel_dealloc_cmd_packets(set);
+	set->cmds = NULL;
+	set->count = 0;
 }
 
 static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
@@ -3452,6 +3491,10 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
 	if (rc)
 		pr_debug("failed to parse esd config, rc=%d\n", rc);
 
+	rc = dsi_panel_livedisplay_parse(panel);
+	if (rc)
+		pr_err("failed to parse livedisplay, rc=%d\n", rc);
+
 #ifdef CONFIG_DRM_SDE_SPECIFIC_PANEL
 	rc = dsi_panel_driver_parse_dt(panel, of_node);
 	if (rc)
@@ -3472,6 +3515,8 @@ void dsi_panel_put(struct dsi_panel *panel)
 {
 	/* free resources allocated for ESD check */
 	dsi_panel_esd_config_deinit(&panel->esd_config);
+
+	dsi_panel_livedisplay_free(panel);
 
 	kfree(panel);
 }
@@ -4402,6 +4447,13 @@ int dsi_panel_post_enable(struct dsi_panel *panel)
 #ifdef CONFIG_DRM_SDE_SPECIFIC_PANEL
 	dsi_panel_driver_post_enable(panel);
 #endif /* CONFIG_DRM_SDE_SPECIFIC_PANEL */
+
+	rc = dsi_panel_livedisplay_restore(panel);
+	if (rc) {
+		pr_err("[%s] failed to restore livedisplay, rc=%d\n",
+		       panel->name, rc);
+		rc = 0;
+	}
 
 error:
 	mutex_unlock(&panel->panel_lock);
