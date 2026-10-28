@@ -4,10 +4,11 @@
  * Replaces the 4.4 fbdev setup (mdss_dsi0 with qcom,dsi-pref-prim-pan).
  * Uses the generic qcom,dsi-display binding, not Sony's somc one.
  *
- * Panel choice: the OnePlus LK still passes the fbdev style
+ * Panel choice: the OnePlus LK passes the fbdev style
  * "mdss_mdp.panel=1:dsi:0:qcom,mdss_dsi_samsung_s6e3faX_1080p_cmd:..."
- * argument, which dsi-staging does not read. Until that is mapped, each
- * board .dts marks its usual panel with qcom,dsi-display-active.
+ * argument. dsi_display.c maps it to the display labeled
+ * "dsi_samsung_s6e3faX_1080p_cmd" below. The qcom,dsi-display-active in
+ * the board .dts is only the fallback without that argument.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and

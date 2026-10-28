@@ -24,7 +24,7 @@
 	qcom,board-id = <8 0 15801 15>, <8 0 15801 16>;
 };
 
-/* The OnePlus 3 normally has the S6E3FA3 */
+/* Fallback if the LK passes no mdss_mdp.panel (the OnePlus 3 normally has the S6E3FA3) */
 &dsi_s6e3fa3_cmd_display {
 	qcom,dsi-display-active;
 };

@@ -71,6 +71,51 @@ static const struct of_device_id dsi_display_dt_match[] = {
 
 static struct dsi_display *primary_display;
 
+/*
+ * Bootloaders written for the fbdev MDSS driver (e.g. the OnePlus 3 LK)
+ * pass the detected panel as
+ *   mdss_mdp.panel=1:dsi:0:qcom,mdss_dsi_<panel>:1:none:cfg:single_dsi
+ * Map it to the SDE display whose label is "dsi_<panel>", unless
+ * msm_drm.dsi_display0 is given explicitly.
+ */
+static char dsi_display_mdss_panel[MAX_CMDLINE_PARAM_LEN];
+
+static int __init dsi_display_mdss_panel_setup(char *str)
+{
+	strlcpy(dsi_display_mdss_panel, str, MAX_CMDLINE_PARAM_LEN);
+	return 1;
+}
+__setup("mdss_mdp.panel=", dsi_display_mdss_panel_setup);
+
+static void __init dsi_display_map_mdss_panel(void)
+{
+	static const char prefix[] = "qcom,mdss_";
+	char *field, *end;
+	int i;
+
+	if (!dsi_display_mdss_panel[0] || dsi_display_primary[0])
+		return;
+
+	/* the panel node name is the 4th ':' separated field */
+	field = dsi_display_mdss_panel;
+	for (i = 0; i < 3 && field; i++) {
+		field = strchr(field, ':');
+		if (field)
+			field++;
+	}
+	if (!field || strncmp(field, prefix, sizeof(prefix) - 1))
+		return;
+	field += sizeof(prefix) - 1;
+
+	end = strchr(field, ':');
+	if (end)
+		*end = '\0';
+
+	snprintf(dsi_display_primary, MAX_CMDLINE_PARAM_LEN, "%s:config0",
+		 field);
+	pr_info("%s: mdss_mdp.panel selects %s\n", __func__, field);
+}
+
 struct dsi_display *dsi_display_get_main_display(void)
 {
 	return primary_display;
@@ -7861,6 +7906,8 @@ static int __init dsi_display_register(void)
 	if (strlen(dsi_display_primary_hack) > 0)
 		strlcpy(dsi_display_primary, dsi_display_primary_hack,
 			MAX_CMDLINE_PARAM_LEN);
+
+	dsi_display_map_mdss_panel();
 
 	dsi_display_parse_boot_display_selection();
 
