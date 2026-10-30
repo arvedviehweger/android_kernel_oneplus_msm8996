@@ -306,11 +306,15 @@ static int ipa2_clean_modem_rule(void)
 static int ipa2_active_clients_panic_notifier(struct notifier_block *this,
 		unsigned long event, void *ptr)
 {
-	ipa_active_clients_lock();
+	unsigned long flags;
+
+	/* Panics can come before IPA probed, and must not sleep */
+	if (!ipa_ctx || !ipa_active_clients_trylock(&flags))
+		return NOTIFY_DONE;
 	ipa2_active_clients_log_print_table(active_clients_table_buf,
 			IPA2_ACTIVE_CLIENTS_TABLE_BUF_SIZE);
 	IPAERR("%s", active_clients_table_buf);
-	ipa_active_clients_unlock();
+	ipa_active_clients_trylock_unlock(&flags);
 
 	return NOTIFY_DONE;
 }

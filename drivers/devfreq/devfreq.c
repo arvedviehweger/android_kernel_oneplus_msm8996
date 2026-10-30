@@ -629,10 +629,15 @@ struct devfreq *devfreq_add_device(struct device *dev,
 	return devfreq;
 
 err_init:
-	list_del(&devfreq->node);
+	/*
+	 * devfreq_dev_release() unlinks and frees devfreq; the governor was
+	 * never started, so keep it from being stopped there.
+	 */
+	devfreq->governor = NULL;
 	mutex_unlock(&devfreq_list_lock);
 
 	device_unregister(&devfreq->dev);
+	return ERR_PTR(err);
 err_dev:
 	if (devfreq)
 		kfree(devfreq);
