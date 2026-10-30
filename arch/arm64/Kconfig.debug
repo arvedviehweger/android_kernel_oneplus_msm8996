@@ -110,4 +110,13 @@ config ARM64_EARLY_RAMOOPS_LOG
 	  next boot shows it in /sys/fs/pstore after a hang and warm reset.
 	  The zone must be reserved memory without no-map.
 
+config ARM64_DEBUG_RESET_STAGE
+	int "Reset through PSCI at this setup_arch() stage (0 = off)"
+	default 0
+	help
+	  Debug aid for boards without a serial console: the kernel resets
+	  through PSCI SYSTEM_RESET when it reaches the given stage of
+	  setup_arch() (1 = entry ... 7 = after paging_init()). If the board
+	  reboots by itself, it got that far.
+
 endmenu

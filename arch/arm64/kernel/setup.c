@@ -48,6 +48,21 @@
 #include <asm/fixmap.h>
 
 void early_ramoops_log_init(void);
+
+/*
+ * Bring-up probe without a UART: reset through PSCI when the given stage
+ * of setup_arch() is reached. If the board reboots by itself, the kernel
+ * got that far.
+ */
+static inline void debug_reset_stage(int stage)
+{
+#if defined(CONFIG_ARM64_DEBUG_RESET_STAGE) && CONFIG_ARM64_DEBUG_RESET_STAGE > 0
+	if (stage == CONFIG_ARM64_DEBUG_RESET_STAGE)
+		asm volatile("mov x0, #0x0009\n"
+			     "movk x0, #0x8400, lsl #16\n"
+			     "smc #0\n" ::: "x0", "x1", "x2", "x3", "memory");
+#endif
+}
 #include <asm/cpu.h>
 #include <asm/cputype.h>
 #include <asm/elf.h>
@@ -353,6 +368,7 @@ early_param("restore_msm_uart", sony_param_restore_uart);
 
 void __init setup_arch(char **cmdline_p)
 {
+	debug_reset_stage(1);
 	pr_info("Boot CPU: AArch64 Processor [%08x]\n", read_cpuid_id());
 
 	sprintf(init_utsname()->machine, UTS_MACHINE);
@@ -365,16 +381,20 @@ void __init setup_arch(char **cmdline_p)
 
 	early_fixmap_init();
 	early_ioremap_init();
+	debug_reset_stage(2);
 
 	setup_machine_fdt(__fdt_pointer);
+	debug_reset_stage(3);
 
 	parse_early_param();
+	debug_reset_stage(4);
 
 	/*
 	 *  Unmask asynchronous aborts after bringing up possible earlycon.
 	 * (Report possible System Errors once we can report this occurred)
 	 */
 	local_async_enable();
+	debug_reset_stage(5);
 
 	/*
 	 * TTBR0 is only used for the identity mapping at this stage. Make it
@@ -385,8 +405,10 @@ void __init setup_arch(char **cmdline_p)
 	xen_early_init();
 	efi_init();
 	arm64_memblock_init();
+	debug_reset_stage(6);
 
 	paging_init();
+	debug_reset_stage(7);
 #ifdef CONFIG_ARM64_EARLY_RAMOOPS_LOG
 	early_ramoops_log_init();
 #endif
