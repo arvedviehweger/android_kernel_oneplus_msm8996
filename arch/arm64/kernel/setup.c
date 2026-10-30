@@ -57,8 +57,16 @@ void early_ramoops_log_init(void);
 static inline void debug_reset_stage(int stage)
 {
 #if defined(CONFIG_ARM64_DEBUG_RESET_STAGE) && CONFIG_ARM64_DEBUG_RESET_STAGE > 0
-	if (stage == CONFIG_ARM64_DEBUG_RESET_STAGE)
-		asm volatile("mov x0, #0x0009\n"
+	if (stage != CONFIG_ARM64_DEBUG_RESET_STAGE)
+		return;
+	/* From stage 2 on early_ioremap works: ask the LK for fastboot mode */
+	if (stage >= 2) {
+		void __iomem *reason = early_ioremap(0x066bf65c, 4);
+
+		if (reason)
+			__raw_writel(0x77665500, reason);
+	}
+	asm volatile("mov x0, #0x0009\n"
 			     "movk x0, #0x8400, lsl #16\n"
 			     "smc #0\n" ::: "x0", "x1", "x2", "x3", "memory");
 #endif
