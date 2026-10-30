@@ -510,6 +510,9 @@ CLANG_FLAGS	+= -Werror=unknown-warning-option
 KBUILD_CFLAGS	+= $(CLANG_FLAGS)
 KBUILD_AFLAGS	+= $(CLANG_FLAGS)
 export CLANG_FLAGS
+# -fuse-ld=lld is unused when compiling; without this every cc-option
+# probe up to the clang block below fails and its flag is dropped
+KBUILD_CPPFLAGS += -Qunused-arguments
 ifeq ($(ld-name),lld)
 KBUILD_CFLAGS += -fuse-ld=lld
 endif
