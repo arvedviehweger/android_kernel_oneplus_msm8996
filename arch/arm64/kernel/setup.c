@@ -46,6 +46,8 @@
 
 #include <asm/acpi.h>
 #include <asm/fixmap.h>
+
+void early_ramoops_log_init(void);
 #include <asm/cpu.h>
 #include <asm/cputype.h>
 #include <asm/elf.h>
@@ -385,6 +387,9 @@ void __init setup_arch(char **cmdline_p)
 	arm64_memblock_init();
 
 	paging_init();
+#ifdef CONFIG_ARM64_EARLY_RAMOOPS_LOG
+	early_ramoops_log_init();
+#endif
 
 	acpi_table_upgrade();
 

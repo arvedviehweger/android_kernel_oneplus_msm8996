@@ -101,4 +101,13 @@ config ARM64_STRICT_BREAK_BEFORE_MAKE
 
 source "drivers/hwtracing/coresight/Kconfig"
 
+config ARM64_EARLY_RAMOOPS_LOG
+	bool "Mirror the early kernel log into a ramoops console zone"
+	help
+	  Debug aid for boards without a serial console. From setup_arch()
+	  on, the kernel log is written into the zone given with
+	  early_ramoops=<addr>,<size> in the persistent_ram format, so the
+	  next boot shows it in /sys/fs/pstore after a hang and warm reset.
+	  The zone must be reserved memory without no-map.
+
 endmenu
