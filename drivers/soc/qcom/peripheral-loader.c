@@ -1689,6 +1689,9 @@ static int __init msm_pil_init(void)
 		pr_err("SMEM is not initialized.\n");
 		return -EPROBE_DEFER;
 	}
+	/* Older SBLs (msm8996) have no minidump table */
+	if (IS_ERR(g_md_toc))
+		g_md_toc = NULL;
 #endif
 	pil_wq = alloc_workqueue("pil_workqueue", WQ_HIGHPRI | WQ_UNBOUND, 0);
 	if (!pil_wq)
