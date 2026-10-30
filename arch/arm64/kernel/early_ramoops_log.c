@@ -67,7 +67,11 @@ static void early_ramoops_write(struct console *con, const char *s,
 static struct console early_ramoops_console = {
 	.name	= "eramoops",
 	.write	= early_ramoops_write,
-	.flags	= CON_PRINTBUFFER | CON_ANYTIME,
+	/*
+	 * CON_ENABLED: the LK passes console=ttyHSL0, and register_console()
+	 * drops consoles that are neither preferred nor already enabled.
+	 */
+	.flags	= CON_PRINTBUFFER | CON_ANYTIME | CON_ENABLED,
 	.index	= -1,
 };
 
