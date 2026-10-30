@@ -108,7 +108,8 @@ config ARM64_EARLY_RAMOOPS_LOG
 	  on, the kernel log is written into the zone given with
 	  early_ramoops=<addr>,<size> in the persistent_ram format, so the
 	  next boot shows it in /sys/fs/pstore after a hang and warm reset.
-	  The zone must be reserved memory without no-map.
+	  Zones outside the linear map are mapped through the fixmap
+	  (first 256K only).
 
 config ARM64_DEBUG_RESET_STAGE
 	int "Reset through PSCI at this setup_arch() stage (0 = off)"

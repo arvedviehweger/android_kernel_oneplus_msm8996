@@ -7,7 +7,7 @@
  *
  * The zone is given on the command line as
  * early_ramoops=<console zone address>,<zone size>; its memory must be in
- * the linear map (reserved, but not no-map).
+ * the linear map, or is mapped through the fixmap (first 256K).
  */
 
 #include <linux/console.h>
@@ -15,7 +15,9 @@
 #include <linux/kernel.h>
 #include <linux/memblock.h>
 #include <linux/string.h>
+#include <linux/sizes.h>
 #include <asm/cacheflush.h>
+#include <asm/early_ioremap.h>
 #include <asm/memory.h>
 
 #define PERSISTENT_RAM_SIG	0x43474244	/* DBGC */
@@ -74,13 +76,19 @@ void __init early_ramoops_log_init(void)
 {
 	if (!early_ramoops_phys || early_ramoops_len <= sizeof(*erb))
 		return;
-	if (!memblock_is_map_memory(early_ramoops_phys)) {
-		pr_warn("early_ramoops: %pa is not in the linear map\n",
-			&early_ramoops_phys);
-		return;
+	if (memblock_is_map_memory(early_ramoops_phys)) {
+		erb = phys_to_virt(early_ramoops_phys);
+	} else {
+		/*
+		 * no-map and "removed-dma-pool" regions are not in the linear
+		 * map; a fixmap slot holds at most 256K, which is plenty for
+		 * the early log.
+		 */
+		early_ramoops_len = min_t(size_t, early_ramoops_len, SZ_256K);
+		erb = early_memremap(early_ramoops_phys, early_ramoops_len);
+		if (!erb)
+			return;
 	}
-
-	erb = phys_to_virt(early_ramoops_phys);
 	erb_size = early_ramoops_len - sizeof(*erb);
 	erb->sig = PERSISTENT_RAM_SIG;
 	erb->start = 0;
