@@ -431,8 +431,17 @@ static int pstore_decompress(void *in, void *out, size_t inlen, size_t outlen)
 		return -EIO;
 }
 
+/* Plain dumps survive a few flipped bits in RAM over a reset */
+static bool pstore_nocompress;
+module_param_named(nocompress, pstore_nocompress, bool, 0444);
+MODULE_PARM_DESC(nocompress, "Write oops/panic dumps uncompressed");
+
 static void allocate_buf_for_compression(void)
 {
+	if (pstore_nocompress) {
+		pr_info("compression disabled\n");
+		return;
+	}
 	if (zbackend) {
 		pr_info("using %s compression\n", zbackend->name);
 		zbackend->allocate();
