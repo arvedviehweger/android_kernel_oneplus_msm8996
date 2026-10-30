@@ -3749,7 +3749,8 @@ static int msm_pcie_get_resources(struct msm_pcie_dev_t *dev,
 				"PCIe: Failed to register bus client for RC%d (%s)\n",
 				dev->rc_idx, dev->pdev->name);
 			msm_bus_cl_clear_pdata(dev->bus_scale_table);
-			ret = -ENODEV;
+			/* the bus driver probes after pcie_init() */
+			ret = -EPROBE_DEFER;
 			goto out;
 		}
 	}
