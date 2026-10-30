@@ -1322,6 +1322,13 @@
 			<0 0>;
 
 		lanes-per-direction = <1>;
+		/*
+		 * 19.2 MHz. Without this the driver assumes 26 MHz and writes
+		 * that into the UFS device's persistent bRefClkFreq, after
+		 * which the device no longer links up with the 19.2 MHz
+		 * reference of msm8996 and the boot ROM ends in EDL.
+		 */
+		dev-ref-clk-freq = <0>;
 		qcom,msm-bus,name = "ufs1";
 		qcom,msm-bus,num-cases = <12>;
 		qcom,msm-bus,num-paths = <2>;
