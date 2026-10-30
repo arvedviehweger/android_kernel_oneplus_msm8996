@@ -164,6 +164,16 @@ pld_snoc_get_audio_wlan_timestamp(struct device *dev,
 }
 #endif /* FEATURE_WLAN_TIME_SYNC_FTM */
 
+static inline int pld_snoc_idle_restart(struct device *dev)
+{
+	return 0;
+}
+
+static inline int pld_snoc_idle_shutdown(struct device *dev)
+{
+	return 0;
+}
+
 #else
 int pld_snoc_register_driver(void);
 void pld_snoc_unregister_driver(void);

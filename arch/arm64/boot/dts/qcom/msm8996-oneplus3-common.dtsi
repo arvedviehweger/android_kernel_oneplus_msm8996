@@ -938,7 +938,7 @@
 		msi-controller;
 		reg = <0x09bd0040 0x0>;
 		interrupt-parent = <&intc>;
-		interrupts = <<GIC_SPI 512 IRQ_TYPE_EDGE_RISING>,
+		interrupts = <GIC_SPI 512 IRQ_TYPE_EDGE_RISING>,
 			<GIC_SPI 513 IRQ_TYPE_EDGE_RISING>,
 			<GIC_SPI 514 IRQ_TYPE_EDGE_RISING>,
 			<GIC_SPI 515 IRQ_TYPE_EDGE_RISING>,

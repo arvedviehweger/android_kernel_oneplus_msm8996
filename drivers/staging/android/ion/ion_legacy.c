@@ -150,7 +150,7 @@ static unsigned int ion_legacy_flags(unsigned int flags)
 	return new;
 }
 
-int ion_legacy_open(struct file *filp)
+int ion_legacy_open(struct inode *inode, struct file *filp)
 {
 	struct ion_legacy_client *client;
 
@@ -165,7 +165,7 @@ int ion_legacy_open(struct file *filp)
 	return 0;
 }
 
-int ion_legacy_release(struct file *filp)
+int ion_legacy_release(struct inode *inode, struct file *filp)
 {
 	struct ion_legacy_client *client = filp->private_data;
 	struct ion_legacy_handle *handle;
