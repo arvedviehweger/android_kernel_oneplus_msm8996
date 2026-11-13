@@ -16,7 +16,7 @@
 #include "msm8996pro.dtsi"
 #include "msm-pmi8996.dtsi"
 #include "15801/msm8996-mtp.dtsi"
-#include "15801/msm8996-camera-sensor-mtp_15801.dtsi"
+#include "15801/msm8996-camera-sensor-mtp_15811.dtsi"
 
 / {
 	model = "Qualcomm Technologies, Inc. MSM 8996pro + PMI8996 MTP";
