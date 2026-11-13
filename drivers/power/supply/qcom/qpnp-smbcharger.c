@@ -397,6 +397,7 @@ struct smbchg_chip {
 	struct delayed_work 		check_switch_dash_work;
 	struct delayed_work 		non_standard_charger_check_work;
 	struct delayed_work 		rechk_sw_dsh_work;
+	struct delayed_work		dash_full_clear_work;
 };
 
 enum qpnp_schg {
@@ -5286,6 +5287,21 @@ static int smbchg_restricted_charging(struct smbchg_chip *chip, bool enable)
 	return rc;
 }
 
+#define DASH_FULL_DEBOUNCE_MS	3000
+
+static void dash_full_clear_work_fn(struct work_struct *work)
+{
+	struct smbchg_chip *chip = container_of(work, struct smbchg_chip,
+				dash_full_clear_work.work);
+
+	if (is_usb_present(chip)) {
+		pr_info("dash full: usb back, keep switch_to_normal\n");
+		return;
+	}
+	pr_info("dash full: usb gone, clear switch_to_normal\n");
+	set_prop_fast_switch_to_normal_false(chip);
+}
+
 static void handle_usb_removal(struct smbchg_chip *chip)
 {
 	struct power_supply *parallel_psy = get_parallel_psy(chip);
@@ -5294,7 +5310,19 @@ static void handle_usb_removal(struct smbchg_chip *chip)
 	pr_smb(PR_STATUS, "triggered\n");
 	if (!chip->usb_type_redetecting) {
 		qpnp_set_fast_chg_allow(chip, false);
-		set_prop_fast_switch_to_normal_false(chip);
+		/*
+		 * After the Dash MCU reports full, VBUS dips and the type-C
+		 * chip detaches and reattaches. Clearing switch_to_normal on
+		 * that bounce restarts Dash every 20-40 s and the PMIC never
+		 * tapers. Only clear it once USB has really stayed away.
+		 */
+		if (get_prop_fast_switch_to_normal(chip)) {
+			pr_info("dash full: defer clearing switch_to_normal\n");
+			mod_delayed_work(system_wq, &chip->dash_full_clear_work,
+				msecs_to_jiffies(DASH_FULL_DEBOUNCE_MS));
+		} else {
+			set_prop_fast_switch_to_normal_false(chip);
+		}
 		pr_info("switch off fastchg\n");
 		usb_sw_gpio_set(0);
 		mcu_en_gpio_set(1);
@@ -10263,6 +10291,7 @@ static int smbchg_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&chip->non_standard_charger_check_work,
 			check_non_standard_charger_work);
 	INIT_DELAYED_WORK(&chip->rechk_sw_dsh_work, retrigger_dash_work);
+	INIT_DELAYED_WORK(&chip->dash_full_clear_work, dash_full_clear_work_fn);
 	init_completion(&chip->src_det_lowered);
 	init_completion(&chip->src_det_raised);
 	init_completion(&chip->usbin_uv_lowered);
