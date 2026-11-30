@@ -136,11 +136,11 @@
 
 /*
  * PM8994 MPPs as analog inputs for the board/RF IDs:
- * MPP2 -> AMUX6, MPP4 -> AMUX8, MPP5 -> AMUX5, MPP7 -> AMUX7, MPP8 -> AMUX8
+ * MPP2 -> AMUX6, MPP5 -> AMUX5, MPP7 -> AMUX7, MPP8 -> AMUX8 (MPP4 disabled as on 4.4)
  */
 &pm8994_mpps {
-	pinctrl-0 = <&pm_mpp2_def &pm_mpp4_def &op_mpp5_def &op_mpp7_def
-		     &op_mpp8_def>;
+	/* MPP4 (mpp@a300) is disabled on 4.4 and stays untouched */
+	pinctrl-0 = <&pm_mpp2_def &op_mpp5_def &op_mpp7_def &op_mpp8_def>;
 
 	op_pm8994_mpp5 {
 		op_mpp5_def: gpio {
@@ -1307,6 +1307,34 @@
 			/delete-node/ qcom,pon_3;
 		};
 	};
+};
+
+/*
+ * PMIC pins: only touch the pins the OnePlus 4.4 kernel configures. On 4.4
+ * qpnp-pin writes the enabled gpio@/mpp@ sub-nodes at probe and leaves the
+ * disabled ones alone; the Sony MTP default states also enable and
+ * configure pins 4.4 never touches. In particular PMI8994 MPP4 is the
+ * button backlight current sink (leds-qpnp, 5 mA) on 4.4 and must not be
+ * driven as a digital output.
+ *
+ * Not configured here (disabled on 4.4): PM8994 GPIO1, 11, 12, 16, 17,
+ * 20, 22, MPP1, 3, 4, 6; PMI8994 GPIO1, 4, 7, 9, MPP2-4.
+ */
+&pm8994_gpios {
+	pinctrl-0 = <&pm8994_gpio_2 &pm8994_gpio_3 &pm8994_gpio_4
+		     &pm8994_gpio_5 &pm8994_gpio_6 &pm8994_gpio_7
+		     &pm8994_gpio_8 &pm8994_gpio_9 &pm8994_gpio_10
+		     &pm8994_gpio_13 &pm8994_gpio_14 &pm8994_gpio_15
+		     &pm8994_gpio_18 &pm8994_gpio_19>;
+};
+
+&pmi8994_gpios {
+	pinctrl-0 = <&pmi8994_gpio_2 &pmi8994_gpio_3 &pmi8994_gpio_5
+		     &pmi8994_gpio_6 &pmi8994_gpio_8 &pmi8994_gpio_10>;
+};
+
+&pmi8994_mpps {
+	pinctrl-0 = <&pmi_mpp1_def>;
 };
 
 #include "msm8996-oneplus3-thermal.dtsi"
