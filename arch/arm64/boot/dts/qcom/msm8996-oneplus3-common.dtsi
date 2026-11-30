@@ -1251,3 +1251,17 @@
 		bias-disable;
 	};
 };
+
+/*
+ * LAB/IBB (LCD bias) is unused: the OnePlus 3/3T have an AMOLED panel.
+ * The 4.4 OnePlus board file never enables it, the Sony msm8996-mtp.dtsi
+ * does. Keep it off so the driver does not program the PMIC.
+ */
+&labibb {
+	status = "disabled";
+};
+
+/* VDD_GFX floor as on 4.4 (msm8996-regulator.dtsi: 475 mV, Sony: 400 mV) */
+&pmi8994_s2 {
+	regulator-min-microvolt = <475000>;
+};
