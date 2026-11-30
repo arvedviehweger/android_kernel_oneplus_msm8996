@@ -40,7 +40,6 @@
 
 #define SHUTDOWN_CTRL1_OVERRIDE_MASK	GENMASK(7, 6)
 #define SHUTDOWN_CTRL1_THRESHOLD_MASK	GENMASK(1, 0)
-#define SHUTDOWN_CTRL1_CLK_RATE_MASK	GENMASK(3, 2)
 
 #define ALARM_CTRL_FORCE_ENABLE		BIT(7)
 
@@ -254,16 +253,7 @@ static int qpnp_tm_init(struct qpnp_tm_chip *chip)
 	 * shutdowns.
 	 */
 	chip->thresh = chip->init_thresh;
-#ifdef CONFIG_MACH_ONEPLUS_MSM8996
-	/*
-	 * Write the register like the OnePlus 4.4 qpnp-temp-alarm.c: the
-	 * clock rate from the hardware, the threshold, everything else
-	 * (override bits 7:6, bits 5:4) zero.
-	 */
-	reg &= SHUTDOWN_CTRL1_CLK_RATE_MASK;
-#else
 	reg &= ~(SHUTDOWN_CTRL1_OVERRIDE_MASK | SHUTDOWN_CTRL1_THRESHOLD_MASK);
-#endif
 	reg |= chip->thresh & SHUTDOWN_CTRL1_THRESHOLD_MASK;
 	ret = qpnp_tm_write(chip, QPNP_TM_REG_SHUTDOWN_CTRL1, reg);
 	if (ret < 0)
