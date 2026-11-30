@@ -1108,13 +1108,21 @@ static void get_efuse_speed_bin(struct platform_device *pdev, int *bin,
 								*version);
 }
 
+/*
+ * Speed bin read from the efuse by qcom_cpu_parse_speedbin(). The CBF
+ * driver is registered from the CPU probe after that, so the CBF plan
+ * follows the same bin, as on the 4.4 clock-cpu-8996.c.
+ */
+static int msm8996_speed_bin;
+
 static int qcom_cbf_parse_speedbin(struct platform_device *pdev)
 {
 	char cbfspeedbinstr[] = "qcom,cbf-speedbinXX-vXX";
 	int ret, speed_bin, pvs_version;
 
-	speed_bin = 0;
+	speed_bin = msm8996_speed_bin;
 	pvs_version = 0; // MSM8996 has only PVS 0
+	dev_info(&pdev->dev, "using cbf speed bin %d\n", speed_bin);
 
 	snprintf(cbfspeedbinstr, ARRAY_SIZE(cbfspeedbinstr),
 			"qcom,cbf-speedbin%d-v%d", speed_bin, pvs_version);
@@ -1145,6 +1153,7 @@ static int qcom_cpu_parse_speedbin(struct platform_device *pdev)
 	int ret, speed_bin, pvs_version;
 
 	get_efuse_speed_bin(pdev, &speed_bin, &pvs_version);
+	msm8996_speed_bin = speed_bin;
 	pvs_version = 0; // MSM8996 has only PVS 0
 
 	snprintf(perfclspeedbinstr, ARRAY_SIZE(perfclspeedbinstr),
