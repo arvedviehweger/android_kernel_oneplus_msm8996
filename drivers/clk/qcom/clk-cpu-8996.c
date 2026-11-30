@@ -124,7 +124,7 @@ static const u8 cbf_pll_regs[PLL_OFF_MAX_REGS] = {
 
 /* PLLs */
 
-static const struct alpha_pll_config hfpll_config = {
+static struct alpha_pll_config hfpll_config = {
 	.l = 46, /* 883.2MHz */
 	.config_ctl_val = 0x200D4AA8,
 	.config_ctl_hi_val = 0x006,
@@ -566,7 +566,7 @@ static struct clk_cpu_8996_mux perfcl_pmux = {
 };
 
 
-static const struct alpha_pll_config cbfpll_config = {
+static struct alpha_pll_config cbfpll_config = {
 	.l = 32, /* 614.4MHz */
 	.config_ctl_val = 0x200D4AA8,
 	.config_ctl_hi_val = 0x006,
@@ -670,6 +670,12 @@ struct clk_hw_clks {
 
 #define AUX_BASE_PHY 0x09820050
 #define APCC_RECAL_DLY_BASE 0x099E00C8
+
+/*
+ * msm8996 v3 handling as in the 4.4 clock-cpu-8996.c (cpu_clocks_v3),
+ * from the DT of the CPU clock node.
+ */
+static bool cpu_clocks_v3;
 #define CLK_CTL_OFFSET 0x44
 #define PSCTL_OFFSET 0x164
 #define AUTO_CLK_SEL_BIT BIT(8)
@@ -1547,6 +1553,13 @@ void configure_early_pll(struct clk_alpha_pll *pll, int base, bool is_alt,
 			early_bases[base] + pll->regs[PLL_OFF_CONFIG_CTL]);
 		writel_relaxed(config->config_ctl_hi_val,
 			early_bases[base] + pll->regs[PLL_OFF_CONFIG_CTL_U]);
+		/* 4.4 __variable_rate_pll_init(): init_test_ctl */
+		if (config->test_ctl_val) {
+			writel_relaxed(config->test_ctl_val,
+				early_bases[base] + pll->regs[PLL_OFF_TEST_CTL]);
+			writel_relaxed(config->test_ctl_hi_val,
+				early_bases[base] + pll->regs[PLL_OFF_TEST_CTL_U]);
+		}
 	} else {
 		writel_relaxed(config->config_ctl_val,
 			early_bases[base] + pll->regs[PLL_OFF_CONFIG_CTL]);
@@ -1558,6 +1571,25 @@ int __init qcom_cpu_clk_msm8996_early_init(void)
 	int ret = 0;
 	void __iomem *auxbase, *acd_recal_base;
 	u32 regval;
+	struct device_node *np;
+
+	np = of_find_compatible_node(NULL, NULL, "qcom,msm8996-apcc");
+	if (np) {
+		cpu_clocks_v3 = of_property_read_bool(np, "qcom,cpu-clock-v3");
+		of_node_put(np);
+	}
+	if (cpu_clocks_v3) {
+		/* 4.4: config_ctl, config_ctl_hi and test_ctl_lo for v3 */
+		hfpll_config.config_ctl_val = 0x200d4828;
+		hfpll_config.config_ctl_hi_val = 0x006;
+		hfpll_config.test_ctl_val = 0x1C000000;
+		hfpll_config.test_ctl_hi_val = 0x00004000;
+		cbfpll_config.config_ctl_val = 0x200d4828;
+		cbfpll_config.config_ctl_hi_val = 0x006;
+		cbfpll_config.test_ctl_val = 0x1C000000;
+		cbfpll_config.test_ctl_hi_val = 0x00004000;
+	}
+	pr_info("clock-cpu-8996: v3 %d\n", cpu_clocks_v3);
 
 	pr_info("clock-cpu-8996: configuring clocks for the perf cluster\n");
 
@@ -1664,7 +1696,12 @@ int __init qcom_cpu_clk_msm8996_early_init(void)
 
 	writel_relaxed(0x0, early_bases[APC0_EARLY_BASE]);
 	writel_relaxed(0x0, early_bases[APC1_EARLY_BASE]);
-//	writel_relaxed(0x0, early_bases[CBF_PLL_EARLY_BASE]);
+	/*
+	 * As on 4.4: the CBF runs from GPLL0 now, so turn its PLL off and
+	 * program it (v3 values) before FSM mode.
+	 */
+	if (cpu_clocks_v3)
+		writel_relaxed(0x0, early_bases[CBF_PLL_EARLY_BASE]);
 
 	/* Let PLLs disable before re-init'ing them */
 	mb();
@@ -1672,6 +1709,9 @@ int __init qcom_cpu_clk_msm8996_early_init(void)
 	/* Initialize all the PLLs */
 	configure_early_pll(&perfcl_pll, APC0_EARLY_BASE, false, &hfpll_config);
 	configure_early_pll(&pwrcl_pll, APC1_EARLY_BASE, false, &hfpll_config);
+	if (cpu_clocks_v3)
+		configure_early_pll(&cbf_pll, CBF_PLL_EARLY_BASE, false,
+				    &cbfpll_config);
 
 	/*
 	 * Enable FSM mode on the primary PLLs.

@@ -530,6 +530,8 @@
 
 &clock_cpu {
 		compatible = "qcom,msm8996-apcc";
+		/* v3 PLL settings as in the 4.4 clock-cpu-8996.c (cpu_clocks_v3) */
+		qcom,cpu-clock-v3;
 		/* Nominal FMAXes only until characterization completes. */
 		qcom,pwrcl-speedbin0-v0 =
 			<          0  0 >,
