@@ -675,6 +675,7 @@ struct clk_hw_clks {
 
 #define AUX_BASE_PHY 0x09820050
 #define APCC_RECAL_DLY_BASE 0x099E00C8
+#define MDD_DROOP_CODE 0x7C
 
 /*
  * msm8996 v3 and 8996pro handling as in the 4.4 clock-cpu-8996.c
@@ -1769,6 +1770,21 @@ int __init qcom_cpu_clk_msm8996_early_init(void)
 	/*
 	 * Start ACD configuration and switching
 	 */
+
+	if (cpu_clocks_pro) {
+		/*
+		 * As on 4.4: switch to the always-on clock source during D2-D5
+		 * entry, gate the limits management clock in some sleep
+		 * states, and set the HW ACD recalibration settling delays.
+		 */
+		writel_relaxed(0x3, early_bases[APC0_EARLY_BASE] + MDD_DROOP_CODE);
+		writel_relaxed(0x3, early_bases[APC1_EARLY_BASE] + MDD_DROOP_CODE);
+		wmb();
+		writel_relaxed(APCC_RECAL_CPR_DLY_SETTING, acd_recal_base);
+		writel_relaxed(APCC_RECAL_VCTL_DLY_SETTING,
+			       acd_recal_base + APCC_RECAL_VCTL_OFFSET);
+		wmb();
+	}
 
 	/* Enable ACD on this cluster if necessary */
 	qcom_cpu_clk_msm8996_acd_init();
