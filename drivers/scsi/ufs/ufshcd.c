@@ -3797,7 +3797,9 @@ static bool ufs_guard_scsi_ok(u8 op, u8 upiu_lun, bool all_ro)
 		return true;
 	if (ufs_guard_broken || all_ro)
 		return false;
-	return upiu_lun != 1 && upiu_lun != 2;
+	/* LUN 1/2 are the boot LUs (xbl); the BOOT W-LUN addresses them too */
+	return upiu_lun != 1 && upiu_lun != 2 &&
+	       upiu_lun != UFS_UPIU_BOOT_WLUN;
 }
 
 static bool ufshcd_query_write_allowed(struct ufs_hba *hba,
@@ -3805,13 +3807,17 @@ static bool ufshcd_query_write_allowed(struct ufs_hba *hba,
 {
 	u8 op = req->upiu_req.opcode;
 	u8 idn = req->upiu_req.idn;
+	u8 func = req->query_func;
 
-	if (ufs_guard_query_ok(op, idn))
+	/* only the standard read/write query functions are expected */
+	if ((func == UPIU_QUERY_FUNC_STANDARD_READ_REQUEST ||
+	     func == UPIU_QUERY_FUNC_STANDARD_WRITE_REQUEST) &&
+	    ufs_guard_query_ok(op, idn))
 		return true;
 
 	dev_err(hba->dev,
-		"ufs_write_guard: blocked query op 0x%x idn 0x%x index 0x%x selector 0x%x value 0x%x\n",
-		op, idn, req->upiu_req.index, req->upiu_req.selector,
+		"ufs_write_guard: blocked query func 0x%x op 0x%x idn 0x%x index 0x%x selector 0x%x value 0x%x\n",
+		func, op, idn, req->upiu_req.index, req->upiu_req.selector,
 		be32_to_cpu(req->upiu_req.value));
 	return false;
 }
@@ -3871,6 +3877,8 @@ static int __init ufs_guard_selftest(void)
 		{ WRITE_BUFFER, 0, false, false },
 		{ FORMAT_UNIT, 0, false, false },
 		{ START_STOP,  UFS_UPIU_UFS_DEVICE_WLUN, true, true },
+		{ WRITE_10,    UFS_UPIU_BOOT_WLUN, false, false },
+		{ READ_10,     UFS_UPIU_BOOT_WLUN, false, true },
 	};
 	int i, bad = 0;
 
