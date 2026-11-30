@@ -925,6 +925,8 @@
 };
 
 &clock_cpu {
+	/* 8996pro fixups as in the 4.4 clock-cpu-8996.c (cpu_clocks_pro) */
+	qcom,cpu-clock-pro;
 	/*
 	 * 4.14 has no separate 8996pro CPU clock driver, the generic one reads
 	 * the speed bin tables below.
@@ -1071,6 +1073,14 @@
 		< 1747200000 20 >,
 		< 1824000000 21 >,
 		< 1900800000 22 >;
+};
+
+/*
+ * The CBF tables belong to the interconnect node (clock_cbf); the driver
+ * reads them from there. In clock_cpu they were ignored and the 8996pro
+ * ran the msm8996-v3 CBF plan. Values as in the 4.4 msm8996pro.dtsi.
+ */
+&clock_cbf {
 	qcom,cbf-speedbin0-v0 =
 		<	   0  0 >,
 		<  192000000  1 >,

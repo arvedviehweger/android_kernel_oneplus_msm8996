@@ -212,6 +212,8 @@ static void qcom_cpu_clk_msm8996_acd_init(void);
 /* Mux'es */
 
 struct clk_cpu_8996_mux {
+	/* divider behind pll_div_2: 2, or 4 for the 8996pro CBF (4.4) */
+	unsigned int	postdiv;
 	u32	reg;
 	u32	shift;
 	u32	width;
@@ -278,7 +280,9 @@ clk_cpu_8996_mux_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
 		return -EINVAL;
 
 	if (cpuclk->pll_div_2 && req->rate < DIV_2_THRESHOLD) {
-		if (req->rate < (DIV_2_THRESHOLD / 2))
+		unsigned int pd = cpuclk->postdiv ? cpuclk->postdiv : 2;
+
+		if (req->rate < (DIV_2_THRESHOLD / pd))
 			return -EINVAL;
 
 		parent = cpuclk->pll_div_2;
@@ -418,7 +422,8 @@ int cbf_clk_notifier_cb(struct notifier_block *nb, unsigned long event,
 
 		if (cnd->old_rate > DIV_2_THRESHOLD &&
 		    cnd->new_rate < DIV_2_THRESHOLD) {
-			ret = clk_set_rate(parent->clk, cnd->old_rate / 2);
+			ret = clk_set_rate(parent->clk, cnd->old_rate /
+					   (cpuclk->postdiv ? cpuclk->postdiv : 2));
 		}
 		break;
 	case POST_RATE_CHANGE:
@@ -672,10 +677,11 @@ struct clk_hw_clks {
 #define APCC_RECAL_DLY_BASE 0x099E00C8
 
 /*
- * msm8996 v3 handling as in the 4.4 clock-cpu-8996.c (cpu_clocks_v3),
- * from the DT of the CPU clock node.
+ * msm8996 v3 and 8996pro handling as in the 4.4 clock-cpu-8996.c
+ * (cpu_clocks_v3/cpu_clocks_pro), from the DT of the CPU clock node.
  */
 static bool cpu_clocks_v3;
+static bool cpu_clocks_pro;
 #define CLK_CTL_OFFSET 0x44
 #define PSCTL_OFFSET 0x164
 #define AUTO_CLK_SEL_BIT BIT(8)
@@ -1576,8 +1582,12 @@ int __init qcom_cpu_clk_msm8996_early_init(void)
 	np = of_find_compatible_node(NULL, NULL, "qcom,msm8996-apcc");
 	if (np) {
 		cpu_clocks_v3 = of_property_read_bool(np, "qcom,cpu-clock-v3");
+		cpu_clocks_pro = of_property_read_bool(np, "qcom,cpu-clock-pro");
 		of_node_put(np);
 	}
+	if (cpu_clocks_pro)
+		cpu_clocks_v3 = true;
+
 	if (cpu_clocks_v3) {
 		/* 4.4: config_ctl, config_ctl_hi and test_ctl_lo for v3 */
 		hfpll_config.config_ctl_val = 0x200d4828;
@@ -1589,7 +1599,14 @@ int __init qcom_cpu_clk_msm8996_early_init(void)
 		cbfpll_config.test_ctl_val = 0x1C000000;
 		cbfpll_config.test_ctl_hi_val = 0x00004000;
 	}
-	pr_info("clock-cpu-8996: v3 %d\n", cpu_clocks_v3);
+	if (cpu_clocks_pro) {
+		/* 4.4 cpu_clock_8996_pro_fixup(): CBF post divider 4 */
+		cbfpll_config.post_div_val = 0x3 << 8;
+		cbf_pll_main.div = 4;
+		cbf_mux.postdiv = 4;
+	}
+	pr_info("clock-cpu-8996: v3 %d, pro %d\n", cpu_clocks_v3,
+		cpu_clocks_pro);
 
 	pr_info("clock-cpu-8996: configuring clocks for the perf cluster\n");
 
@@ -1698,7 +1715,7 @@ int __init qcom_cpu_clk_msm8996_early_init(void)
 	writel_relaxed(0x0, early_bases[APC1_EARLY_BASE]);
 	/*
 	 * As on 4.4: the CBF runs from GPLL0 now, so turn its PLL off and
-	 * program it (v3 values) before FSM mode.
+	 * program it (v3 values, 8996pro post divider) before FSM mode.
 	 */
 	if (cpu_clocks_v3)
 		writel_relaxed(0x0, early_bases[CBF_PLL_EARLY_BASE]);
