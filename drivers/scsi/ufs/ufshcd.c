@@ -3698,6 +3698,222 @@ static inline void ufshcd_put_read_lock(struct ufs_hba *hba)
 	up_read(&hba->lock);
 }
 
+#ifdef CONFIG_UFS_WRITE_GUARD
+#ifdef UFS_TARGET_SONY_PLATFORM
+#error "UFS write guard: the Sony platform code adds WRITE BUFFER (FFU) and purge"
+#endif
+
+/*
+ * UFS write guard (OnePlus 3/3T, see OP3 docs/adr-001 and ufs-write-audit).
+ *
+ * Query writes change device state that can survive a power cycle
+ * (bRefClkFreq bricked a OnePlus 3 on 2026-10-30, bBootLunEn,
+ * bActiveICCLevel, provisioning, write protect, purge ...). Only these
+ * query writes, which the OnePlus 4.4 kernel does as well and which are
+ * volatile or part of the normal init, are let through:
+ *   SET_FLAG    fDeviceInit (device init, the device clears it)
+ *   SET_FLAG /
+ *   CLEAR_FLAG  fBackgroundOpsEn (auto BKOPS)
+ *   WRITE_ATTR  wExceptionEventControl
+ * bActiveICCLevel is refused until its value is compared with the one the
+ * device holds under 4.4 (ufshcd_set_active_icc_lvl() treats a failure as
+ * non fatal). Every other write, all WRITE_DESC and TOGGLE_FLAG included,
+ * is refused with -EPERM; this also covers UFS_IOCTL_QUERY.
+ *
+ * SCSI: FORMAT UNIT, WRITE BUFFER and SANITIZE are refused on every LUN.
+ * The boot LUNs 1 and 2 (xbl/xblbak, bBootLunID 1/2 in the OnePlus
+ * provisioning) only get reads. With "ufs_guard_ro" on the command line
+ * every LUN only gets reads (bring-up stage 2).
+ */
+#define UFS_GUARD_SCSI_SANITIZE	0x48
+
+static bool ufs_guard_all_ro;
+static bool ufs_guard_broken;	/* self-test failed: refuse all writes */
+
+static int __init ufs_guard_ro_setup(char *str)
+{
+	ufs_guard_all_ro = true;
+	return 1;
+}
+__setup("ufs_guard_ro", ufs_guard_ro_setup);
+
+/* pure policy, no I/O, used by the self-test */
+static bool ufs_guard_query_ok(u8 op, u8 idn)
+{
+	switch (op) {
+	case UPIU_QUERY_OPCODE_NOP:
+	case UPIU_QUERY_OPCODE_READ_DESC:
+	case UPIU_QUERY_OPCODE_READ_ATTR:
+	case UPIU_QUERY_OPCODE_READ_FLAG:
+		return true;
+	}
+	if (ufs_guard_broken)
+		return false;
+	switch (op) {
+	case UPIU_QUERY_OPCODE_SET_FLAG:
+		return idn == QUERY_FLAG_IDN_FDEVICEINIT ||
+		       idn == QUERY_FLAG_IDN_BKOPS_EN;
+	case UPIU_QUERY_OPCODE_CLEAR_FLAG:
+		return idn == QUERY_FLAG_IDN_BKOPS_EN;
+	case UPIU_QUERY_OPCODE_WRITE_ATTR:
+		return idn == QUERY_ATTR_IDN_EE_CONTROL;
+	default:
+		return false;
+	}
+}
+
+static bool ufs_guard_scsi_read_op(u8 op)
+{
+	switch (op) {
+	case TEST_UNIT_READY:
+	case REQUEST_SENSE:
+	case INQUIRY:
+	case MODE_SENSE:
+	case MODE_SENSE_10:
+	case READ_CAPACITY:
+	case SERVICE_ACTION_IN_16:
+	case READ_6:
+	case READ_10:
+	case READ_12:
+	case READ_16:
+	case REPORT_LUNS:
+	case SYNCHRONIZE_CACHE:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* pure policy: true if the command may go to the device */
+static bool ufs_guard_scsi_ok(u8 op, u8 upiu_lun, bool all_ro)
+{
+	if (op == FORMAT_UNIT || op == WRITE_BUFFER ||
+	    op == UFS_GUARD_SCSI_SANITIZE)
+		return false;
+	if (ufs_guard_scsi_read_op(op))
+		return true;
+	/* power management of the device W-LUN */
+	if (upiu_lun == UFS_UPIU_UFS_DEVICE_WLUN && op == START_STOP)
+		return true;
+	if (ufs_guard_broken || all_ro)
+		return false;
+	return upiu_lun != 1 && upiu_lun != 2;
+}
+
+static bool ufshcd_query_write_allowed(struct ufs_hba *hba,
+				       struct ufs_query_req *req)
+{
+	u8 op = req->upiu_req.opcode;
+	u8 idn = req->upiu_req.idn;
+
+	if (ufs_guard_query_ok(op, idn))
+		return true;
+
+	dev_err(hba->dev,
+		"ufs_write_guard: blocked query op 0x%x idn 0x%x index 0x%x selector 0x%x value 0x%x\n",
+		op, idn, req->upiu_req.index, req->upiu_req.selector,
+		be32_to_cpu(req->upiu_req.value));
+	return false;
+}
+
+static bool ufshcd_scsi_write_blocked(struct ufs_hba *hba,
+				      struct scsi_cmnd *cmd)
+{
+	u8 lun = ufshcd_scsi_to_upiu_lun(cmd->device->lun);
+	u8 op = cmd->cmnd[0];
+
+	if (ufs_guard_scsi_ok(op, lun, ufs_guard_all_ro))
+		return false;
+
+	dev_err_ratelimited(hba->dev,
+		"ufs_write_guard: blocked SCSI op 0x%02x on LUN 0x%02x\n",
+		op, lun);
+	return true;
+}
+
+/*
+ * Self-test of the policy on synthetic requests (no device I/O), so that
+ * the log proves the guard is built in and behaves as intended even when
+ * nothing gets blocked at runtime.
+ */
+static int __init ufs_guard_selftest(void)
+{
+	struct {
+		u8 op, idn;
+		bool ok;
+	} q[] = {
+		{ UPIU_QUERY_OPCODE_READ_ATTR,  QUERY_ATTR_IDN_REF_CLK_FREQ, true },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_FDEVICEINIT, true },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_BKOPS_EN, true },
+		{ UPIU_QUERY_OPCODE_CLEAR_FLAG, QUERY_FLAG_IDN_BKOPS_EN, true },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_EE_CONTROL, true },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_REF_CLK_FREQ, false },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_BOOT_LU_EN, false },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_ACTIVE_ICC_LVL, false },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_CONF_DESC_LOCK, false },
+		{ UPIU_QUERY_OPCODE_WRITE_DESC, QUERY_DESC_IDN_CONFIGURATION, false },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_PERMANENT_WPE, false },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_PWR_ON_WPE, false },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_PURGE_ENABLE, false },
+		{ UPIU_QUERY_OPCODE_TOGGLE_FLAG, QUERY_FLAG_IDN_BKOPS_EN, false },
+	};
+	struct {
+		u8 op, lun;
+		bool all_ro, ok;
+	} c[] = {
+		{ READ_10,     0, false, true },
+		{ WRITE_10,    0, false, true },
+		{ WRITE_10,    0, true,  false },
+		{ READ_10,     1, false, true },
+		{ WRITE_10,    1, false, false },
+		{ UNMAP,       2, false, false },
+		{ WRITE_10,    4, true,  false },
+		{ WRITE_BUFFER, 0, false, false },
+		{ FORMAT_UNIT, 0, false, false },
+		{ START_STOP,  UFS_UPIU_UFS_DEVICE_WLUN, true, true },
+	};
+	int i, bad = 0;
+
+	for (i = 0; i < ARRAY_SIZE(q); i++)
+		if (ufs_guard_query_ok(q[i].op, q[i].idn) != q[i].ok) {
+			pr_emerg("ufs_write_guard: self-test query %d (op 0x%x idn 0x%x) FAILED\n",
+				 i, q[i].op, q[i].idn);
+			bad++;
+		}
+	for (i = 0; i < ARRAY_SIZE(c); i++)
+		if (ufs_guard_scsi_ok(c[i].op, c[i].lun, c[i].all_ro) != c[i].ok) {
+			pr_emerg("ufs_write_guard: self-test SCSI %d (op 0x%x lun 0x%x) FAILED\n",
+				 i, c[i].op, c[i].lun);
+			bad++;
+		}
+
+	if (bad) {
+		ufs_guard_broken = true;
+		pr_emerg("ufs_write_guard: self-test FAILED (%d), refusing ALL UFS writes\n",
+			 bad);
+	} else {
+		pr_info("ufs_write_guard: active, self-test passed (%zu query, %zu SCSI cases), boot LUNs 1/2 read-only%s\n",
+			ARRAY_SIZE(q), ARRAY_SIZE(c),
+			ufs_guard_all_ro ? ", ALL LUNs read-only (ufs_guard_ro)" : "");
+	}
+	return 0;
+}
+/* before the UFS host probes (device_initcall), after __setup parsing */
+subsys_initcall(ufs_guard_selftest);
+#else
+static inline bool ufshcd_query_write_allowed(struct ufs_hba *hba,
+					      struct ufs_query_req *req)
+{
+	return true;
+}
+
+static inline bool ufshcd_scsi_write_blocked(struct ufs_hba *hba,
+					     struct scsi_cmnd *cmd)
+{
+	return false;
+}
+#endif /* CONFIG_UFS_WRITE_GUARD */
+
 /**
  * ufshcd_queuecommand - main entry point for SCSI requests
  * @cmd: command from SCSI Midlayer
@@ -3725,6 +3941,15 @@ static int ufshcd_queuecommand(struct Scsi_Host *host, struct scsi_cmnd *cmd)
 			"%s: invalid command tag %d: cmd=0x%p, cmd->request=0x%p",
 			__func__, tag, cmd, cmd->request);
 		BUG();
+	}
+
+	if (ufshcd_scsi_write_blocked(hba, cmd)) {
+		/* DATA PROTECT / WRITE PROTECTED: failed, never retried */
+		scsi_build_sense_buffer(0, cmd->sense_buffer, DATA_PROTECT,
+					0x27, 0x00);
+		cmd->result = (DRIVER_SENSE << 24) | SAM_STAT_CHECK_CONDITION;
+		cmd->scsi_done(cmd);
+		return 0;
 	}
 
 	err = ufshcd_get_read_lock(hba, cmd->device->lun);
@@ -4108,6 +4333,10 @@ static int ufshcd_exec_dev_cmd(struct ufs_hba *hba,
 	struct completion wait;
 	unsigned long flags;
 	bool has_read_lock = false;
+
+	if (cmd_type == DEV_CMD_TYPE_QUERY &&
+	    !ufshcd_query_write_allowed(hba, &hba->dev_cmd.query.request))
+		return -EPERM;
 
 	/*
 	 * May get invoked from shutdown and IOCTL contexts.

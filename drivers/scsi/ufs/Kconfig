@@ -50,6 +50,24 @@ config SCSI_UFSHCD
 	  However, do not compile this as a module if your root file system
 	  (the one containing the directory /) is located on a UFS device.
 
+config UFS_WRITE_GUARD
+	bool "Refuse UFS writes that change persistent device state"
+	depends on SCSI_UFSHCD
+	default y
+	help
+	  Only lets through the UFS query writes the OnePlus 4.4 kernel does
+	  and that do not persist across a power cycle (fDeviceInit,
+	  fBackgroundOpsEn, wExceptionEventControl). All other attribute,
+	  flag and descriptor writes (bActiveICCLevel, bRefClkFreq,
+	  bBootLunEn, provisioning, write protect, purge), also from
+	  userspace through UFS_IOCTL_QUERY, are refused and logged as
+	  "ufs_write_guard". FORMAT UNIT, WRITE BUFFER and SANITIZE are
+	  refused on all LUNs, and the boot LUNs 1 and 2 (xbl) are
+	  read-only. "ufs_guard_ro" on the kernel command line makes all
+	  LUNs read-only.
+
+	  Say Y unless you know exactly what you are doing.
+
 config SCSI_UFSHCD_PCI
 	tristate "PCI bus based UFS Controller support"
 	depends on SCSI_UFSHCD && PCI
