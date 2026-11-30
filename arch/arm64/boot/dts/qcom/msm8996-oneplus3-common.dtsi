@@ -1277,4 +1277,16 @@
 	status = "disabled";
 };
 
+/*
+ * No WSA881x speaker amplifiers on the OnePlus 3/3T (the 4.4 tree has no
+ * SoundWire master node). wcd9335 creates "swr_master" by node name and
+ * ignores "status", and the WSA881x nodes would drive PMI8994 GPIO 2 and
+ * 3 as shutdown lines. Remove the node as on 4.4.
+ */
+&slim_msm {
+	tasha_codec {
+		/delete-node/ swr_master;
+	};
+};
+
 #include "msm8996-oneplus3-thermal.dtsi"
