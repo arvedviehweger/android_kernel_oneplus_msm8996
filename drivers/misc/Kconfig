@@ -635,6 +635,13 @@ source "drivers/misc/genwqe/Kconfig"
 source "drivers/misc/echo/Kconfig"
 source "drivers/misc/cxl/Kconfig"
 source "drivers/misc/fpr_FingerprintCard/Kconfig"
+config OP3_STAGE_TIMER
+	bool "OnePlus 3 bring-up: restart into the bootloader after a timeout"
+	default n
+	help
+	  Stage 3b of the 4.14 bring-up only. Restarts into the bootloader
+	  15 minutes after boot unless cancelled over sysfs.
+
 endmenu
 
 config OKL4_LINK_SHBUF

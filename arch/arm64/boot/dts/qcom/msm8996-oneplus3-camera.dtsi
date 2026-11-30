@@ -364,3 +364,8 @@
 	};
 
 };
+
+/* STAGE 3B ONLY: camera flash off (redefined above, so disable it here) */
+&led_flash0 {
+	status = "disabled";
+};

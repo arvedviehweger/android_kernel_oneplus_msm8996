@@ -3809,7 +3809,13 @@ static bool ufs_guard_scsi_ok(u8 op, u8 upiu_lun, bool all_ro)
 	if (ufs_guard_broken || all_ro)
 		return false;
 	/* LUN 1/2 are the boot LUs (xbl); the BOOT W-LUN addresses them too */
+	/*
+	 * STAGE 3B ONLY: LUN 3 and LUN 4 (system, aboot, tz, rpm, hyp, pmic,
+	 * devinfo, keymaster, ...) read-only too; LineageOS on 4.4 wrote
+	 * nothing there (sdd/sde write counters 0).
+	 */
 	return upiu_lun != 1 && upiu_lun != 2 &&
+	       upiu_lun != 3 && upiu_lun != 4 &&
 	       upiu_lun != UFS_UPIU_BOOT_WLUN;
 }
 
@@ -3895,6 +3901,11 @@ static int __init ufs_guard_selftest(void)
 		{ START_STOP,  UFS_UPIU_UFS_DEVICE_WLUN, true, true },
 		{ WRITE_10,    UFS_UPIU_BOOT_WLUN, false, false },
 		{ READ_10,     UFS_UPIU_BOOT_WLUN, false, true },
+		{ WRITE_10,    3, false, false },
+		{ WRITE_10,    4, false, false },
+		{ READ_10,     4, false, true },
+		{ WRITE_10,    5, false, true },
+		{ SECURITY_PROTOCOL_OUT, UFS_UPIU_RPMB_WLUN, false, true },
 	};
 	int i, bad = 0;
 
@@ -3917,7 +3928,7 @@ static int __init ufs_guard_selftest(void)
 		pr_emerg("ufs_write_guard: self-test FAILED (%d), refusing ALL UFS writes\n",
 			 bad);
 	} else {
-		pr_info("ufs_write_guard: active, self-test passed (%zu query, %zu SCSI cases), boot LUNs 1/2 read-only%s\n",
+		pr_info("ufs_write_guard: active, self-test passed (%zu query, %zu SCSI cases), boot LUNs 1/2 + LUN 3/4 read-only (stage 3b)%s\n",
 			ARRAY_SIZE(q), ARRAY_SIZE(c),
 			ufs_guard_all_ro ? ", ALL LUNs read-only (ufs_guard_ro)" : "");
 	}

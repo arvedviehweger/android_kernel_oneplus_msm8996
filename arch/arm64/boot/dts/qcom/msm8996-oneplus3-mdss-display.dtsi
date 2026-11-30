@@ -178,3 +178,16 @@
 		39 01 00 00 00 00 02 C3 00
 		39 01 00 00 00 00 03 F0 A5 A5];
 };
+
+/*
+ * STAGE 3C ONLY: first fbdev display run without the ESD check
+ * (te_signal_check): if TE does not arrive, the ESD recovery would
+ * power-cycle the panel again and again.
+ */
+&dsi_samsung_s6e3fa3_1080p_cmd {
+	/delete-property/ qcom,esd-check-enabled;
+};
+
+&dsi_samsung_s6e3fa5_1080p_cmd {
+	/delete-property/ qcom,esd-check-enabled;
+};

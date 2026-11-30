@@ -9,6 +9,8 @@
  */
 
 #include <linux/fs.h>
+#include <linux/ktime.h>
+#include <linux/ratelimit.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/poll.h>
@@ -159,13 +161,41 @@ static void kernfs_seq_stop(struct seq_file *sf, void *v)
 	mutex_unlock(&of->mutex);
 }
 
+#ifdef CONFIG_OP3_STAGE_TIMER
+/*
+ * STAGE 3B ONLY: log sysfs/kernfs accesses that take longer than 50 ms
+ * (the ueventd coldboot took 344-953 s under 4.14, 2 s under 4.4).
+ */
+static void op3_slow_kernfs(struct kernfs_node *kn, const char *op, ktime_t t0)
+{
+	s64 ms = ktime_ms_delta(ktime_get(), t0);
+	char path[192];
+
+	if (ms < 50)
+		return;
+	if (kernfs_path(kn, path, sizeof(path)) < 0)
+		strlcpy(path, "?", sizeof(path));
+	printk_ratelimited(KERN_INFO "op3_slow_sysfs: %s %s %lld ms (%s)\n",
+			   op, path, ms, current->comm);
+}
+#else
+static inline void op3_slow_kernfs(struct kernfs_node *kn, const char *op,
+				   ktime_t t0) { }
+#endif
+
 static int kernfs_seq_show(struct seq_file *sf, void *v)
 {
 	struct kernfs_open_file *of = sf->private;
 
 	of->event = atomic_read(&of->kn->attr.open->event);
 
-	return of->kn->attr.ops->seq_show(sf, v);
+	{
+		ktime_t t0 = ktime_get();
+		int ret = of->kn->attr.ops->seq_show(sf, v);
+
+		op3_slow_kernfs(of->kn, "show", t0);
+		return ret;
+	}
 }
 
 static const struct seq_operations kernfs_seq_ops = {
@@ -211,7 +241,12 @@ static ssize_t kernfs_file_direct_read(struct kernfs_open_file *of,
 	of->event = atomic_read(&of->kn->attr.open->event);
 	ops = kernfs_ops(of->kn);
 	if (ops->read)
+	{
+		ktime_t t0 = ktime_get();
+
 		len = ops->read(of, buf, len, *ppos);
+		op3_slow_kernfs(of->kn, "read", t0);
+	}
 	else
 		len = -EINVAL;
 
@@ -313,7 +348,12 @@ static ssize_t kernfs_fop_write(struct file *file, const char __user *user_buf,
 
 	ops = kernfs_ops(of->kn);
 	if (ops->write)
+	{
+		ktime_t t0 = ktime_get();
+
 		len = ops->write(of, buf, len, *ppos);
+		op3_slow_kernfs(of->kn, "write", t0);
+	}
 	else
 		len = -EINVAL;
 
