@@ -21,17 +21,6 @@
 #include <linux/of_batterydata.h>
 #include <linux/power_supply.h>
 
-/*
- * OnePlus 3/3T: battery profile selection as in the OnePlus 4.4 kernel
- * (SUPPORT_LENUK_BATTERY_ID_ALGO). It only accepts profiles with an id of
- * 9, 50 or 100 kOhm and skips the range check. With the OnePlus profiles
- * (op-3000mah: 100 kOhm, op-3400mah: 10 kOhm) this always picks
- * op-3000mah, which is what 4.4 does on the phone today.
- */
-#ifdef CONFIG_MACH_ONEPLUS_MSM8996
-#define SUPPORT_LENUK_BATTERY_ID_ALGO
-#endif
-
 static int of_batterydata_read_lut(const struct device_node *np,
 			int max_cols, int max_rows, int *ncols, int *nrows,
 			int *col_legend_data, int *row_legend_data,
@@ -331,7 +320,7 @@ struct device_node *of_batterydata_get_best_profile(
 		int batt_id_kohm, const char *batt_type)
 {
 	struct batt_ids batt_ids;
-	struct device_node *node, *best_node = NULL, *generic_node = NULL;
+	struct device_node *node, *best_node = NULL;
 	const char *battery_type = NULL;
 	int delta = 0, best_delta = 0, best_id_kohm = 0, id_range_pct,
 		i = 0, rc = 0, limit = 0;
@@ -369,32 +358,6 @@ struct device_node *of_batterydata_get_best_profile(
 			if (rc)
 				continue;
 			for (i = 0; i < batt_ids.num; i++) {
-#ifdef SUPPORT_LENUK_BATTERY_ID_ALGO
-				if (((batt_id_kohm >= 1) && (batt_id_kohm < 20) && (batt_ids.kohm[i] == 9))
-						||  ((batt_id_kohm >= 20) && (batt_id_kohm < 80) && (batt_ids.kohm[i] == 50))
-						||  ((batt_id_kohm >= 80) && (batt_id_kohm < 120) && (batt_ids.kohm[i] == 100))) {
-					best_node = node;
-					best_id_kohm = batt_ids.kohm[i];
-					in_range = false;
-					limit = 0;
-					best_delta = 0;
-					delta = 0;
-					break;
-				} else {
-					pr_info("using relaxed battery checks\n");
-					if ((batt_ids.kohm[i] == 9) ||
-						(batt_ids.kohm[i] == 50) ||
-						(batt_ids.kohm[i] == 100)) {
-						best_node = node;
-						best_id_kohm = batt_ids.kohm[i];
-						in_range = false;
-						limit = 0;
-						best_delta = 0;
-						delta = 0;
-						break;
-					}
-				}
-#else
 				delta = abs(batt_ids.kohm[i] - batt_id_kohm);
 				limit = (batt_ids.kohm[i] * id_range_pct) / 100;
 				in_range = (delta <= limit);
@@ -409,31 +372,15 @@ struct device_node *of_batterydata_get_best_profile(
 					best_delta = delta;
 					best_id_kohm = batt_ids.kohm[i];
 				}
-#endif
 			}
 		}
-#ifdef SUPPORT_LENUK_BATTERY_ID_ALGO
-		rc = of_property_read_string(node, "qcom,battery-type",
-					     &battery_type);
-		if (!rc && strcmp(battery_type, "itech_3020mah") == 0)
-			generic_node = node;
-#endif
 	}
 
 	if (best_node == NULL) {
-#ifdef SUPPORT_LENUK_BATTERY_ID_ALGO
-		best_node = generic_node;
-		pr_err("No battery data found, use generic one\n");
-#else
 		pr_err("No battery data found\n");
-#endif
 		return best_node;
 	}
 
-#ifdef SUPPORT_LENUK_BATTERY_ID_ALGO
-	pr_info("profile id %d batt id %d",
-		best_id_kohm, batt_id_kohm);
-#else
 	/* check that profile id is in range of the measured batt_id */
 	if (abs(best_id_kohm - batt_id_kohm) >
 			((best_id_kohm * id_range_pct) / 100)) {
@@ -441,7 +388,6 @@ struct device_node *of_batterydata_get_best_profile(
 			best_id_kohm, batt_id_kohm, id_range_pct);
 		return NULL;
 	}
-#endif
 
 	rc = of_property_read_string(best_node, "qcom,battery-type",
 							&battery_type);
