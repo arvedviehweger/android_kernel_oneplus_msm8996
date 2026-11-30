@@ -93,6 +93,7 @@ static int tsens2xxx_get_temp(struct tsens_sensor *sensor, int *temp)
 	sensor_addr = TSENS_TM_SN_STATUS(tmdev->tsens_tm_addr);
 	trdy = TSENS_TM_TRDY(tmdev->tsens_tm_addr);
 
+#ifndef CONFIG_MACH_ONEPLUS_MSM8996
 	code = readl_relaxed_no_log(trdy);
 	if (!((code & TSENS_TM_TRDY_FIRST_ROUND_COMPLETE) >>
 			TSENS_TM_TRDY_FIRST_ROUND_COMPLETE_SHIFT)) {
@@ -111,6 +112,15 @@ static int tsens2xxx_get_temp(struct tsens_sensor *sensor, int *temp)
 	}
 
 	tmdev->trdy_fail_ctr = 0;
+#else
+	/*
+	 * OnePlus 3/3T: like the OnePlus 4.4 msm-tsens.c for msm8996
+	 * (tsens_valid_status_check forced on, TRDY wait skipped), rely on
+	 * the per-sensor valid bit only. No TRDY check and no BUG() after
+	 * repeated "first round not complete".
+	 */
+	(void)trdy;
+#endif
 
 	code = readl_relaxed_no_log(sensor_addr +
 			(sensor->hw_id << TSENS_STATUS_ADDR_OFFSET));
