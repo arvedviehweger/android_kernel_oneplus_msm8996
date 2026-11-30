@@ -598,10 +598,21 @@ static int ufs_qcom_cfg_timers(struct ufs_hba *hba, u32 gear,
 
 static int ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(struct ufs_hba *hba)
 {
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ufs_clk_info *clki;
 	struct list_head *head = &hba->clk_list_head;
 	u32 max_freq = 0;
 	int err = 0;
+
+	/*
+	 * Hosts before V4 (msm8996): set the UniPro core clock cycles to 150
+	 * and clear the clock divider, as the 4.4 ufs-qcom.c does. The DT
+	 * gives core_clk_unipro no max frequency (it is on
+	 * core_clk_unipro_src), so the lookup below would fail with -EINVAL
+	 * and link startup would skip the clock gating and the TX LCC setup.
+	 */
+	if (host->hw_ver.major < 4)
+		return ufs_qcom_set_dme_vs_core_clk_ctrl_clear_div(hba, 150, 0);
 
 	list_for_each_entry(clki, head, list) {
 		if (!IS_ERR_OR_NULL(clki->clk) &&
@@ -2441,6 +2452,11 @@ static int ufs_qcom_clk_scale_down_post_change(struct ufs_hba *hba)
 	if (attr)
 		ufs_qcom_cfg_timers(hba, attr->gear_rx, attr->pwr_rx,
 				    attr->hs_rate, false);
+
+	/* Hosts before V4 (msm8996): fixed cycles as in the 4.4 ufs-qcom.c */
+	if (host->hw_ver.major < 4)
+		return ufs_qcom_set_dme_vs_core_clk_ctrl_clear_div(hba,
+				ufs_qcom_cap_svs2(host) ? 37 : 75, 0);
 
 	list_for_each_entry(clki, head, list) {
 		if (!IS_ERR_OR_NULL(clki->clk) &&
