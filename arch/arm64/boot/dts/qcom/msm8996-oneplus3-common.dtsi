@@ -1276,3 +1276,18 @@
 &bcl_sensor {
 	status = "disabled";
 };
+
+/*
+ * PMIC temperature alarm: the 4.14 driver is qcom-spmi-temp-alarm. Set it
+ * up like the 4.4 qpnp-temp-alarm node: threshold set 0
+ * (105/125/145 C), die temperature from the PM8994 VADC (4.4
+ * qcom,channel-num = <8>).
+ */
+&pm8994_qpnp_temp_alarm {
+	compatible = "qcom,spmi-temp-alarm";
+	qcom,temperature-threshold-set = <0>;
+	io-channels = <&pm8994_vadc VADC_DIE_TEMP>;
+	io-channel-names = "thermal";
+};
+
+#include "msm8996-oneplus3-thermal.dtsi"

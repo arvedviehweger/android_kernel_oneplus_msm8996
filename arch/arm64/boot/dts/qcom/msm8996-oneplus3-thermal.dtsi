@@ -1,0 +1,313 @@
+/*
+ * OnePlus 3 (15801) and OnePlus 3T (15811): thermal reset as on 4.4.
+ *
+ * The OnePlus 4.4 kernel arms msm_thermal's therm-reset-temp (115 C) on
+ * every TSENS sensor and resets through the TZ thermal bite. Here every
+ * TSENS sensor gets a "tr-tsens<ctrl>-<hw>" zone with a critical trip at
+ * 115 C; CONFIG_OP3_THERMAL_SECURE_BITE turns that into the 4.4 bite
+ * (orderly_poweroff if the bite does not happen).
+ *
+ * The cell is the hardware index within the controller. 4.4 numbering:
+ * tsens0 hw 0-12 = tsens_tz_sensor0-12; tsens1 client 13-20 = hw
+ * 1, 6, 7, 0, 2, 3, 4, 5.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ */
+
+&thermal_zones {
+	tr-tsens0-0 {	/* 4.4 tsens_tz_sensor0 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 0>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-0-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-1 {	/* 4.4 tsens_tz_sensor1 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 1>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-1-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-2 {	/* 4.4 tsens_tz_sensor2 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 2>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-2-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-3 {	/* 4.4 tsens_tz_sensor3 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 3>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-3-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-4 {	/* 4.4 tsens_tz_sensor4 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 4>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-4-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-5 {	/* 4.4 tsens_tz_sensor5 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 5>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-5-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-6 {	/* 4.4 tsens_tz_sensor6 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 6>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-6-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-7 {	/* 4.4 tsens_tz_sensor7 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 7>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-7-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-8 {	/* 4.4 tsens_tz_sensor8 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 8>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-8-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-9 {	/* 4.4 tsens_tz_sensor9 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 9>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-9-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-10 {	/* 4.4 tsens_tz_sensor10 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 10>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-10-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-11 {	/* 4.4 tsens_tz_sensor11 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 11>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-11-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens0-12 {	/* 4.4 tsens_tz_sensor12 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 12>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens0-12-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens1-0 {	/* 4.4 tsens_tz_sensor16 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens1 0>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens1-0-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens1-1 {	/* 4.4 tsens_tz_sensor13 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens1 1>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens1-1-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens1-2 {	/* 4.4 tsens_tz_sensor17 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens1 2>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens1-2-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens1-3 {	/* 4.4 tsens_tz_sensor18 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens1 3>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens1-3-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens1-4 {	/* 4.4 tsens_tz_sensor19 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens1 4>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens1-4-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens1-5 {	/* 4.4 tsens_tz_sensor20 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens1 5>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens1-5-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens1-6 {	/* 4.4 tsens_tz_sensor14 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens1 6>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens1-6-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+
+	tr-tsens1-7 {	/* 4.4 tsens_tz_sensor15 */
+		polling-delay-passive = <0>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens1 7>;
+		thermal-governor = "step_wise";
+		trips {
+			tr-tsens1-7-crit {
+				temperature = <115000>;
+				hysteresis = <0>;
+				type = "critical";
+			};
+		};
+	};
+};
