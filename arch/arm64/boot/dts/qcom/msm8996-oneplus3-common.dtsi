@@ -593,6 +593,23 @@
 
 /* The capacitive key backlight on PMI8994 MPP4 used leds-qpnp too */
 
+/*
+ * 4.4 starts the RGB channels off (qcom,default-state = "off"). With
+ * LEDS_TRIGGER_TIMER built in, the "timer" default trigger would start
+ * blinking all three channels at registration.
+ */
+&pmi8994_rgb_led {
+	red {
+		/delete-property/ linux,default-trigger;
+	};
+	green {
+		/delete-property/ linux,default-trigger;
+	};
+	blue {
+		/delete-property/ linux,default-trigger;
+	};
+};
+
 &pmi8994_wled {
 	status = "disabled";
 };
