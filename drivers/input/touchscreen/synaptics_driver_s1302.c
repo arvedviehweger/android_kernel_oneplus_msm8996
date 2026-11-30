@@ -1737,6 +1737,12 @@ static int synapitcs_ts_update(struct i2c_client *client, const uint8_t *data, u
 	TPD_DEBUG("%s is called\n",__func__);
 	if(!client)
 		return -1;
+	if (!IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH)) {
+		dev_err(&client->dev,
+			"fw_flash_guard: %s firmware update skipped (%s, %u bytes, force %d)\n",
+			"S1302", ts->fw_name, data_len, force);
+		return 0;
+	}
 
 	parse_header(&header,data);
 	if((header.firmware_size + header.config_size + 0x100) > data_len) {

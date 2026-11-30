@@ -288,6 +288,17 @@ static void dashchg_fw_update(struct work_struct *work)
 		set_property_on_smbcharger(POWER_SUPPLY_PROP_SWITCH_DASH,true);
 		return;
 	}
+	if (!IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH)) {
+		/*
+		 * Do not erase/program the MCU. Reset it and take the IRQ as
+		 * 4.4 does on every exit, but leave Dash switched off: the PMIC
+		 * charges normally.
+		 */
+		pr_err("fw_flash_guard: Dash MCU firmware differs from the built-in image, update skipped, Dash disabled\n");
+		reset_mcu_and_requst_irq(di);
+		wake_unlock(&di->fastchg_update_fireware_lock);
+		return;
+	}
 	pr_info("start erasing data.......\n");
 
 update_fw:
@@ -724,6 +735,23 @@ static void adapter_update_work_func(struct work_struct *work)
 		pr_info("%s g_adapter_chip NULL\n", __func__);
 		return;
 	}
+	if (!IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH)) {
+		/* same as a failed update, without touching the adapter */
+		pr_err("fw_flash_guard: Dash adapter firmware update skipped\n");
+		chip->adapter_update_real = ADAPTER_FW_UPDATE_FAIL;
+		chip->adapter_update_report = chip->adapter_update_real;
+		msleep(20);
+		mcu_en_gpio_set(1);
+		chip->fast_chg_started = false;
+		chip->fast_chg_allow = false;
+		chip->fast_chg_ing = false;
+		msleep(1000);
+		reset_mcu_and_requst_irq(chip);
+		oneplus_notify_dash_charger_present(false);
+		oneplus_notify_pmic_check_charger_present();
+		wake_unlock(&chip->fastchg_wake_lock);
+		return;
+	}
 	pr_info("%s begin\n", __func__);
 	opchg_set_data_active(chip);
 	if (snoc_clk) {
@@ -924,6 +952,15 @@ static long  dash_dev_ioctl(struct file *filp, unsigned int cmd,
 					= ADAPTER_FW_NEED_UPDATE;
 				di->adapter_update_report
 					= di->adapter_update_real;
+			} else if (arg == DASH_NOTIFY_ADAPTER_FW_UPDATE + 2 &&
+				   !IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH)) {
+				/* answer "no" before the adapter enters update mode */
+				pr_err("fw_flash_guard: Dash adapter firmware update refused\n");
+				bq27541_data->set_alow_reading(true);
+				di->fast_chg_started = false;
+				di->adapter_update_real = ADAPTER_FW_UPDATE_FAIL;
+				di->adapter_update_report = di->adapter_update_real;
+				dash_write(di, REJECT_DATA);
 			} else if (arg == DASH_NOTIFY_ADAPTER_FW_UPDATE + 2) {
 				bq27541_data->set_alow_reading(true);
 				di->fast_chg_started = false;

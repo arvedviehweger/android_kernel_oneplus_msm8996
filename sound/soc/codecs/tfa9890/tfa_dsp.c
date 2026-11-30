@@ -153,6 +153,8 @@ int tfaRunWriteRegister(struct tfa98xx *tfa98xx, struct nxpTfaRegpatch *reg)
 	return 0;
 }
 
+int tfa98xx_restore_i2cmtp(struct tfa98xx *tfa98xx);
+
 /*suzhiguang@MultiMedia.AudioDrv, 2015-08-11, repair when MTP 0 fail*/
 int tfa98xx_restore_mtp(struct tfa98xx *tfa98xx)
 {
@@ -160,6 +162,12 @@ int tfa98xx_restore_mtp(struct tfa98xx *tfa98xx)
     u16 readValue;
 
     pr_err("%s \n",__func__);
+
+	if (!IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH)) {
+		/* restore the I2C copy only, never commit to MTP (CIMTP) */
+		pr_err("fw_flash_guard: TFA9890 MTP restore skipped, restoring the I2C registers only\n");
+		return tfa98xx_restore_i2cmtp(tfa98xx);
+	}
 
     snd_soc_write(codec, 0x40, 0x5a6b);
     readValue = (u16)snd_soc_read(codec, 0x8b);
@@ -2157,6 +2165,11 @@ static int tfaRunSetCalibrateOnce(struct tfa98xx *tfa98xx)
 
     /* Read MTP Register  */
 	mtp = snd_soc_read(codec, TFA98XX_MTP);
+	if (!IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH) &&
+	    (mtp & TFA98XX_MTP_MTPOTC) == 0) {
+		pr_err("fw_flash_guard: TFA9890 MTPOTC (calibrate once) not set, MTP 0x%04x\n", mtp);
+		return 0;
+	}
 	if ((mtp & TFA98XX_MTP_MTPOTC) == 0) {
 		/* Setting sequence for MTPOTC one time calibration */
 		snd_soc_write(codec, 0x0b, 0x5A);

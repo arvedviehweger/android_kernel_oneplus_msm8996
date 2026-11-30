@@ -130,7 +130,10 @@ static ssize_t tfa98xx_state_show(struct device *dev, struct device_attribute *a
 
     mtp = snd_soc_read(codec, TFA98XX_MTP);
 	/* reset MTPEX bit if needed */
-	if ( (mtp & TFA98XX_KEY2_PROTECTED_SPKR_CAL_MTP_MTPOTC) && (mtp & TFA98XX_KEY2_PROTECTED_SPKR_CAL_MTP_MTPEX))
+	if (!IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH) &&
+	    (mtp & TFA98XX_KEY2_PROTECTED_SPKR_CAL_MTP_MTPOTC) && (mtp & TFA98XX_KEY2_PROTECTED_SPKR_CAL_MTP_MTPEX)) {
+		pr_err("fw_flash_guard: TFA9890 MTPEX reset (recalibration) skipped, MTP 0x%04x\n", mtp);
+	} else if ( (mtp & TFA98XX_KEY2_PROTECTED_SPKR_CAL_MTP_MTPOTC) && (mtp & TFA98XX_KEY2_PROTECTED_SPKR_CAL_MTP_MTPEX))
 	{
 	    snd_soc_write(codec, 0x0B, 0x5A); /* unlock key2 */
         snd_soc_write(codec, TFA98XX_MTP, 1); /* MTPOTC=1, MTPEX=0 */
@@ -267,11 +270,49 @@ int tfa98xx_i2c_read(struct i2c_client *tfa98xx_client,	u8 reg, u8 *value,
 	return err;
 }
 
+/*
+ * fw_flash_guard: the TFA9890 commits its I2C shadow registers into the
+ * non-volatile MTP when CIMTP (reg 0x62 bit 11) is set; reg 0x80 holds the
+ * key2 protected calibration bits (MTPOTC/MTPEX). Refuse every write to
+ * these two registers, both through the regmap and through raw I2C bursts.
+ */
+#define TFA98XX_GUARD_MTPCTRL_REG	0x62
+
+static bool tfa98xx_guard_reg(unsigned int reg)
+{
+	return reg == TFA98XX_GUARD_MTPCTRL_REG || reg == TFA98XX_MTP;
+}
+
+static bool tfa98xx_writeable_reg(struct device *dev, unsigned int reg)
+{
+	if (!IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH) && tfa98xx_guard_reg(reg)) {
+		dev_err_ratelimited(dev,
+			"fw_flash_guard: TFA9890 write to MTP register 0x%02x refused\n",
+			reg);
+		return false;
+	}
+	return true;
+}
+
 int tfa98xx_bulk_write_raw(struct snd_soc_codec *codec, const u8 *data,
 				u8 count)
 {
 	struct tfa98xx *tfa98xx = snd_soc_codec_get_drvdata(codec);
 	int ret;
+
+	/* data[0] is the first register, 16 bit registers, auto increment */
+	if (!IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH) && count > 1) {
+		unsigned int first = data[0];
+		unsigned int last = first + (count - 2) / 2;
+
+		if ((first <= TFA98XX_GUARD_MTPCTRL_REG &&
+		     TFA98XX_GUARD_MTPCTRL_REG <= last) ||
+		    (first <= TFA98XX_MTP && TFA98XX_MTP <= last)) {
+			pr_err("fw_flash_guard: TFA9890 raw write 0x%02x..0x%02x covers an MTP register, refused\n",
+			       first, last);
+			return -EPERM;
+		}
+	}
 
 	ret = i2c_master_send(tfa98xx->i2c, data, count);
 	if (ret == count) {
@@ -898,6 +939,7 @@ static const struct regmap_config tfa98xx_regmap = {
 	.val_bits = 16,
 	.max_register = TFA98XX_MAX_REGISTER,
 	.cache_type = REGCACHE_NONE,
+	.writeable_reg = tfa98xx_writeable_reg,
 };
 
 static int tfa98xx_i2c_probe(struct i2c_client *i2c,

@@ -3541,6 +3541,12 @@ static int synapitcs_ts_update(struct i2c_client *client, const uint8_t *data, u
 	TPD_DEBUG("%s is called\n",__func__);
 	if(!client)
 		return -1;
+	if (!IS_ENABLED(CONFIG_OP3_ALLOW_FW_FLASH)) {
+		dev_err(&client->dev,
+			"fw_flash_guard: %s firmware update skipped (%s, %u bytes, force %d)\n",
+			"S3320", ts->fw_name, data_len, force);
+		return 0;
+	}
 	if (!strncmp(ts->manu_name,"S3718",5)){
 		Config_Data = data + 0x8f0;
 		ret = synaptics_rmi4_i2c_write_byte(client, 0xff, 0x0);
