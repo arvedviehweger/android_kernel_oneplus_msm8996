@@ -32,6 +32,20 @@ config THERMAL_EMERGENCY_POWEROFF_DELAY_MS
 
 	  In doubt, leave as 0.
 
+config OP3_THERMAL_SECURE_BITE
+	bool "OnePlus 3/3T: reset through the TZ thermal bite at a TSENS critical trip"
+	depends on QCOM_SCM && MACH_ONEPLUS_MSM8996
+	default y
+	help
+	  The OnePlus 4.4 kernel resets the device at 115 C on any TSENS
+	  sensor (msm_thermal therm-reset-temp): msm_thermal_bite() asks the
+	  TZ for a watchdog bite (SCM_SVC_BOOT, command 8), on secure devices
+	  only. This does the same for a CRITICAL trip of a thermal zone
+	  whose name starts with "tr-tsens". If the bite does not happen (not
+	  a secure device, or the call returns), the normal critical path
+	  (orderly_poweroff) follows. A self-test at late_initcall_sync logs
+	  how many of these zones carry a critical trip.
+
 config THERMAL_HWMON
 	bool
 	prompt "Expose thermal sensors as hwmon device"

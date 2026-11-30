@@ -32,6 +32,10 @@
 #include "thermal_core.h"
 #include "thermal_hwmon.h"
 
+#ifdef CONFIG_OP3_THERMAL_SECURE_BITE
+#include <soc/qcom/scm.h>
+#endif
+
 MODULE_AUTHOR("Zhang Rui");
 MODULE_DESCRIPTION("Generic thermal management sysfs support");
 MODULE_LICENSE("GPL v2");
@@ -384,6 +388,42 @@ static void thermal_emergency_poweroff(void)
 			      msecs_to_jiffies(poweroff_delay_ms));
 }
 
+#ifdef CONFIG_OP3_THERMAL_SECURE_BITE
+/*
+ * OnePlus 3/3T: thermal reset as in the OnePlus 4.4 msm_thermal
+ * (therm-reset-temp = 115 C on every TSENS sensor, msm_thermal_bite()).
+ * The zones are the "tr-tsens*" zones of msm8996-oneplus3-thermal.dtsi.
+ */
+#define OP3_THERM_RESET_PREFIX		"tr-tsens"
+#define OP3_THERM_RESET_ZONES		21	/* 13 + 8 TSENS sensors */
+#define OP3_THERM_RESET_TEMP		115000	/* mC, 4.4 therm-reset-temp */
+#define OP3_THERM_SECURE_BITE_CMD	8	/* 4.4 THERM_SECURE_BITE_CMD */
+
+static bool op3_therm_reset_zone(struct thermal_zone_device *tz)
+{
+	return !strncmp(tz->type, OP3_THERM_RESET_PREFIX,
+			strlen(OP3_THERM_RESET_PREFIX));
+}
+
+static void op3_thermal_secure_bite(struct thermal_zone_device *tz)
+{
+	struct scm_desc desc = {0};
+
+	pr_emerg("op3_therm_reset: %s reached temperature:%d. System reset\n",
+		 tz->type, tz->temperature / 1000);
+	/* As on 4.4: no thermal bite on a non-secure device */
+	if (!scm_is_secure_device()) {
+		pr_emerg("op3_therm_reset: not a secure device, no thermal bite, powering off\n");
+		return;
+	}
+	desc.args[0] = 0;
+	desc.arginfo = SCM_ARGS(1);
+	scm_call2_atomic(SCM_SIP_FNID(SCM_SVC_BOOT, OP3_THERM_SECURE_BITE_CMD),
+			 &desc);
+	pr_emerg("op3_therm_reset: thermal bite returned, powering off\n");
+}
+#endif
+
 static void handle_critical_trips(struct thermal_zone_device *tz,
 				  int trip, enum thermal_trip_type trip_type)
 {
@@ -401,6 +441,10 @@ static void handle_critical_trips(struct thermal_zone_device *tz,
 		tz->ops->notify(tz, trip, trip_type);
 
 	if (trip_type == THERMAL_TRIP_CRITICAL) {
+#ifdef CONFIG_OP3_THERMAL_SECURE_BITE
+		if (op3_therm_reset_zone(tz))
+			op3_thermal_secure_bite(tz);
+#endif
 		dev_emerg(&tz->device,
 			  "critical temperature reached (%d C), shutting down\n",
 			  tz->temperature / 1000);
@@ -1702,3 +1746,86 @@ exit_netlink:
 subsys_initcall(thermal_init);
 fs_initcall(thermal_netlink_init);
 module_exit(thermal_exit);
+
+#ifdef CONFIG_OP3_THERMAL_SECURE_BITE
+/*
+ * Thermal zones fail quietly: of-thermal registers every DT zone at
+ * parse time, the sensor ops only arrive when TSENS binds. A reset zone
+ * counts as armed only if it has a 115 C critical trip, the TSENS
+ * get_temp and set_trips ops, is enabled, reads a plausible temperature
+ * and has its upper threshold programmed at 115 C. One log line to check
+ * before booting further.
+ */
+static int __init op3_therm_reset_selftest(void)
+{
+	struct thermal_zone_device *tz;
+	enum thermal_trip_type type;
+	enum thermal_device_mode mode;
+	int zones = 0, crit = 0, bound = 0, armed = 0;
+	int trip, temp, cur, tmin = INT_MAX, tmax = INT_MIN;
+
+	mutex_lock(&thermal_list_lock);
+	list_for_each_entry(tz, &thermal_tz_list, node) {
+		bool has_crit = false;
+
+		if (!op3_therm_reset_zone(tz))
+			continue;
+		zones++;
+		for (trip = 0; trip < tz->trips; trip++) {
+			if (tz->ops->get_trip_type(tz, trip, &type) ||
+			    type != THERMAL_TRIP_CRITICAL)
+				continue;
+			if (tz->ops->get_trip_temp(tz, trip, &temp) ||
+			    temp != OP3_THERM_RESET_TEMP)
+				continue;
+			has_crit = true;
+			break;
+		}
+		if (!has_crit) {
+			pr_err("op3_therm_reset: %s: no %d C critical trip\n",
+			       tz->type, OP3_THERM_RESET_TEMP / 1000);
+			continue;
+		}
+		crit++;
+		if (!tz->ops->get_temp || !tz->ops->set_trips) {
+			pr_err("op3_therm_reset: %s: sensor not bound\n",
+			       tz->type);
+			continue;
+		}
+		bound++;
+		if (tz->ops->get_mode && (tz->ops->get_mode(tz, &mode) ||
+					  mode != THERMAL_DEVICE_ENABLED)) {
+			pr_err("op3_therm_reset: %s: zone disabled\n",
+			       tz->type);
+			continue;
+		}
+		if (thermal_zone_get_temp(tz, &cur) || cur <= -40000 ||
+		    cur >= OP3_THERM_RESET_TEMP) {
+			pr_err("op3_therm_reset: %s: implausible temperature %d\n",
+			       tz->type, cur);
+			continue;
+		}
+		if (tz->prev_high_trip != OP3_THERM_RESET_TEMP) {
+			pr_err("op3_therm_reset: %s: upper threshold %d, not %d\n",
+			       tz->type, tz->prev_high_trip,
+			       OP3_THERM_RESET_TEMP);
+			continue;
+		}
+		tmin = min(tmin, cur);
+		tmax = max(tmax, cur);
+		armed++;
+	}
+	mutex_unlock(&thermal_list_lock);
+
+	if (zones == OP3_THERM_RESET_ZONES && armed == OP3_THERM_RESET_ZONES)
+		pr_info("op3_therm_reset: active, %d/%d TSENS zones armed at %d C (now %d..%d mC), secure device: %s\n",
+			armed, OP3_THERM_RESET_ZONES,
+			OP3_THERM_RESET_TEMP / 1000, tmin, tmax,
+			scm_is_secure_device() ? "yes (bite)" : "no (power off)");
+	else
+		pr_emerg("op3_therm_reset: INCOMPLETE, zones %d, critical %d, bound %d, armed %d of %d\n",
+			 zones, crit, bound, armed, OP3_THERM_RESET_ZONES);
+	return 0;
+}
+late_initcall_sync(op3_therm_reset_selftest);
+#endif
