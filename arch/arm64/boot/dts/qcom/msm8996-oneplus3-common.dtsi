@@ -1265,3 +1265,14 @@
 &pmi8994_s2 {
 	regulator-min-microvolt = <475000>;
 };
+
+/*
+ * PMI8994 BCL: bcl_peripheral_legacy.c is written for the PMI8998 and
+ * writes BCL_LMH_CFG (0xA3) and BCL_CFG (0x6A) on every probe. The 4.4
+ * OnePlus kernel writes those two registers only on the PMI8998, never on
+ * the PMI8994. Keep the block untouched until there is a port of the 4.4
+ * PMI8994 path. BCL guards against brownouts, not against damage.
+ */
+&bcl_sensor {
+	status = "disabled";
+};
