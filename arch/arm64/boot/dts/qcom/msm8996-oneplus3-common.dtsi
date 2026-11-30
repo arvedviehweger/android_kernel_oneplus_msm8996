@@ -1320,21 +1320,236 @@
  * Not configured here (disabled on 4.4): PM8994 GPIO1, 11, 12, 16, 17,
  * 20, 22, MPP1, 3, 4, 6; PMI8994 GPIO1, 4, 7, 9, MPP2-4.
  */
+/*
+ * The states below are generated from the 4.4 qpnp-pin sub-nodes with
+ * scripts/pmic-pin-parity.py (OP3 repo): every property 4.4 sets is set
+ * the same way, everything 4.4 leaves to the hardware stays unset
+ * (outputs without a level use output-enable). PMI8994 MPP1 has no
+ * output-enable in pinctrl-spmi-mpp; its level is the one the hardware
+ * has under 4.4 (low).
+ */
 &pm8994_gpios {
-	pinctrl-0 = <&pm8994_gpio_2 &pm8994_gpio_3 &pm8994_gpio_4
-		     &pm8994_gpio_5 &pm8994_gpio_6 &pm8994_gpio_7
-		     &pm8994_gpio_8 &pm8994_gpio_9 &pm8994_gpio_10
-		     &pm8994_gpio_13 &pm8994_gpio_14 &pm8994_gpio_15
-		     &pm8994_gpio_18 &pm8994_gpio_19>;
+	pinctrl-0 = <&op44_pm8994_gpio2 &op44_pm8994_gpio3 &op44_pm8994_gpio4
+		     &op44_pm8994_gpio5 &op44_pm8994_gpio6 &op44_pm8994_gpio7
+		     &op44_pm8994_gpio8 &op44_pm8994_gpio9 &op44_pm8994_gpio10
+		     &op44_pm8994_gpio13 &op44_pm8994_gpio14 &op44_pm8994_gpio15
+		     &op44_pm8994_gpio18 &op44_pm8994_gpio19>;
+
+	op44_pm8994_gpio2: op44-gpio2 {
+		pins = "gpio2";
+		function = "normal";
+		input-enable;
+		output-disable;
+		bias-pull-up;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio3: op44-gpio3 {
+		pins = "gpio3";
+		function = "normal";
+		input-enable;
+		output-disable;
+		bias-pull-up;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio4: op44-gpio4 {
+		pins = "gpio4";
+		function = "normal";
+		input-enable;
+		output-disable;
+		bias-pull-up;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio5: op44-gpio5 {
+		pins = "gpio5";
+		function = "normal";
+		input-enable;
+		output-disable;
+		bias-pull-up;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio6: op44-gpio6 {
+		pins = "gpio6";
+		function = "normal";
+		input-enable;
+		output-disable;
+		bias-pull-up;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio7: op44-gpio7 {
+		pins = "gpio7";
+		function = "normal";
+		input-disable;
+		output-enable;
+		bias-disable;
+		drive-push-pull;
+		qcom,drive-strength = <3>;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio8: op44-gpio8 {
+		pins = "gpio8";
+		function = "normal";
+		input-disable;
+		output-low;
+		bias-pull-down;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio9: op44-gpio9 {
+		pins = "gpio9";
+		function = "normal";
+		input-disable;
+		output-high;
+		drive-push-pull;
+		qcom,drive-strength = <1>;
+		power-source = <0>;
+	};
+	op44_pm8994_gpio10: op44-gpio10 {
+		pins = "gpio10";
+		function = "normal";
+		input-enable;
+		output-disable;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio13: op44-gpio13 {
+		pins = "gpio13";
+		function = "func1";
+		input-disable;
+		output-enable;
+		bias-disable;
+		drive-push-pull;
+		qcom,drive-strength = <1>;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio14: op44-gpio14 {
+		pins = "gpio14";
+		function = "normal";
+		input-disable;
+		output-high;
+		drive-push-pull;
+		qcom,drive-strength = <1>;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio15: op44-gpio15 {
+		pins = "gpio15";
+		function = "func1";
+		input-disable;
+		output-enable;
+		bias-disable;
+		drive-push-pull;
+		qcom,drive-strength = <1>;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio18: op44-gpio18 {
+		pins = "gpio18";
+		function = "func2";
+		input-disable;
+		output-low;
+		drive-push-pull;
+		qcom,drive-strength = <2>;
+		power-source = <2>;
+	};
+	op44_pm8994_gpio19: op44-gpio19 {
+		pins = "gpio19";
+		function = "normal";
+		input-disable;
+		output-low;
+		bias-pull-down;
+		power-source = <2>;
+	};
+};
+
+&pm8994_mpps {
+	pinctrl-0 = <&op44_pm8994_mpp2 &op44_pm8994_mpp5 &op44_pm8994_mpp7
+		     &op44_pm8994_mpp8>;
+
+	op44_pm8994_mpp2: op44-mpp2 {
+		pins = "mpp2";
+		function = "analog";
+		input-enable;
+		qcom,amux-route = <1>;
+	};
+	op44_pm8994_mpp5: op44-mpp5 {
+		pins = "mpp5";
+		function = "analog";
+		input-enable;
+		qcom,amux-route = <0>;
+	};
+	op44_pm8994_mpp7: op44-mpp7 {
+		pins = "mpp7";
+		function = "analog";
+		input-enable;
+		qcom,amux-route = <2>;
+	};
+	op44_pm8994_mpp8: op44-mpp8 {
+		pins = "mpp8";
+		function = "analog";
+		input-enable;
+		qcom,amux-route = <3>;
+	};
 };
 
 &pmi8994_gpios {
-	pinctrl-0 = <&pmi8994_gpio_2 &pmi8994_gpio_3 &pmi8994_gpio_5
-		     &pmi8994_gpio_6 &pmi8994_gpio_8 &pmi8994_gpio_10>;
+	pinctrl-0 = <&op44_pmi8994_gpio2 &op44_pmi8994_gpio3
+		     &op44_pmi8994_gpio5 &op44_pmi8994_gpio6 &op44_pmi8994_gpio8
+		     &op44_pmi8994_gpio10>;
+
+	op44_pmi8994_gpio2: op44-gpio2 {
+		pins = "gpio2";
+		function = "normal";
+		input-disable;
+		output-enable;
+		bias-disable;
+		power-source = <2>;
+	};
+	op44_pmi8994_gpio3: op44-gpio3 {
+		pins = "gpio3";
+		function = "normal";
+		input-disable;
+		output-enable;
+		bias-disable;
+		power-source = <2>;
+	};
+	op44_pmi8994_gpio5: op44-gpio5 {
+		pins = "gpio5";
+		function = "normal";
+		input-enable;
+		output-disable;
+		bias-disable;
+		power-source = <2>;
+	};
+	op44_pmi8994_gpio6: op44-gpio6 {
+		pins = "gpio6";
+		function = "normal";
+		input-enable;
+		output-disable;
+		bias-disable;
+		power-source = <2>;
+	};
+	op44_pmi8994_gpio8: op44-gpio8 {
+		pins = "gpio8";
+		function = "normal";
+		input-disable;
+		output-high;
+		power-source = <2>;
+	};
+	op44_pmi8994_gpio10: op44-gpio10 {
+		pins = "gpio10";
+		function = "func1";
+		input-disable;
+		output-enable;
+		bias-disable;
+		power-source = <2>;
+	};
 };
 
 &pmi8994_mpps {
-	pinctrl-0 = <&pmi_mpp1_def>;
-};
+	pinctrl-0 = <&op44_pmi8994_mpp1>;
 
+	op44_pmi8994_mpp1: op44-mpp1 {
+		pins = "mpp1";
+		function = "digital";
+		output-low;
+		qcom,dtest = <4>;
+		power-source = <2>;
+	};
+};
 #include "msm8996-oneplus3-thermal.dtsi"
