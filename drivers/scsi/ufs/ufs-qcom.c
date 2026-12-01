@@ -1569,6 +1569,8 @@ static void ufs_qcom_advertise_quirks(struct ufs_hba *hba)
 
 	if (host->hw_ver.major == 0x2) {
 		hba->quirks |= UFSHCD_QUIRK_BROKEN_UFS_HCI_VERSION;
+		/* UTRD command types like the 4.4 vendor driver (ICE setup) */
+		hba->quirks |= UFSHCD_QUIRK_LEGACY_UTRD_CMD_TYPE;
 
 		if (!ufs_qcom_cap_qunipro(host))
 			/* Legacy UniPro mode still need following quirks */

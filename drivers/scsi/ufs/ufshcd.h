@@ -915,6 +915,16 @@ struct ufs_hba {
 	/* Auto hibern8 support is broken */
 	#define UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8		UFS_BIT(15)
 
+	/*
+	 * Use the UFSHCI 1.1 command types in the UTRD (SCSI 0, device
+	 * management 2) although the HCI version is treated as 2.0. The
+	 * Qualcomm v2.x hosts were only ever run like this (4.4 vendor
+	 * driver), and the ufs-qcom ICE per-slot setup (CTRL_INFO, bypass)
+	 * only runs for UTP_CMD_TYPE_SCSI: without it every SCSI command
+	 * with data fails with a controller fatal error (OCS 7).
+	 */
+	#define UFSHCD_QUIRK_LEGACY_UTRD_CMD_TYPE		UFS_BIT(16)
+
 	unsigned int quirks;	/* Deviations from standard UFSHCI spec. */
 
 	wait_queue_head_t tm_wq;
