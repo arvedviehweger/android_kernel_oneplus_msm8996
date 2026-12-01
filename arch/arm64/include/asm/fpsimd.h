@@ -74,6 +74,7 @@ extern void __efi_fpsimd_end(void);
 #ifdef CONFIG_ENABLE_FP_SIMD_SETTINGS
 extern void fpsimd_disable_trap(void);
 extern void fpsimd_enable_trap(void);
+extern void fpsimd_compat_set_personality(void);
 extern void fpsimd_settings_disable(void);
 extern void fpsimd_settings_enable(void);
 #else

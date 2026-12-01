@@ -198,7 +198,7 @@ typedef compat_elf_greg_t		compat_elf_gregset_t[COMPAT_ELF_NGREG];
 #define COMPAT_SET_PERSONALITY(ex)					\
 do {									\
 	if (current->mm)						\
-		fpsimd_enable_trap();					\
+		fpsimd_compat_set_personality();			\
 	set_thread_flag(TIF_32BIT);					\
 } while (0)
 #else

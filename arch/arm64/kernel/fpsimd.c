@@ -119,6 +119,19 @@ void fpsimd_settings_disable(void)
 {
 	clear_app_setting_bit(FP_SIMD_BIT);
 }
+
+/*
+ * exec of a 32-bit task: arm the FP/ASIMD trap only when the FP/SIMD
+ * settings workaround is in use. The OnePlus 3/3T LK passes
+ * "fpsimd.fpsimd_settings=0"; the 4.4 kernel then never traps, and the
+ * handlers below return without disabling the trap, so an armed trap
+ * would make every FP instruction of the next 64-bit task trap forever.
+ */
+void fpsimd_compat_set_personality(void)
+{
+	if (fpsimd_settings)
+		fpsimd_enable_trap();
+}
 #endif
 
 /*
@@ -127,8 +140,11 @@ void fpsimd_settings_disable(void)
 void do_fpsimd_acc(unsigned int esr, struct pt_regs *regs)
 {
 #ifdef CONFIG_ENABLE_FP_SIMD_SETTINGS
-	if (!fpsimd_settings)
+	if (!fpsimd_settings) {
+		/* never leave a stray trap armed (see above) */
+		fpsimd_disable_trap();
 		return;
+	}
 
 	fpsimd_disable_trap();
 	fpsimd_settings_disable();
@@ -142,8 +158,11 @@ void do_fpsimd_acc(unsigned int esr, struct pt_regs *regs)
 #ifdef CONFIG_ENABLE_FP_SIMD_SETTINGS
 void do_fpsimd_acc_compat(unsigned int esr, struct pt_regs *regs)
 {
-	if (!fpsimd_settings)
+	if (!fpsimd_settings) {
+		/* never leave a stray trap armed (see above) */
+		fpsimd_disable_trap();
 		return;
+	}
 
 	fpsimd_disable_trap();
 	fpsimd_settings_enable();
