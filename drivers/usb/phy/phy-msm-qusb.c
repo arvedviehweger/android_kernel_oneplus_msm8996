@@ -593,8 +593,16 @@ static int qusb_phy_init(struct usb_phy *phy)
 		/* Make sure above write is completed to get PLL source clock */
 		wmb();
 
-		/* Required to get PHY PLL lock successfully */
-		usleep_range(100, 110);
+		/*
+		 * Required to get PHY PLL lock successfully. The msm8996
+		 * (major rev 1) 4.4 driver waits 50 ms here before it checks
+		 * the lock; 100 us is too short for the rev 1 PHY ("QUSB PHY
+		 * PLL LOCK fails:0").
+		 */
+		if (qphy->major_rev < 2)
+			usleep_range(50000, 51000);
+		else
+			usleep_range(100, 110);
 	}
 
 	if (qphy->major_rev < 2) {
