@@ -3740,7 +3740,7 @@ static int __init ufs_guard_ro_setup(char *str)
 __setup("ufs_guard_ro", ufs_guard_ro_setup);
 
 /* pure policy, no I/O, used by the self-test */
-static bool ufs_guard_query_ok(u8 op, u8 idn)
+static bool ufs_guard_query_ok(u8 op, u8 idn, u8 index, u8 selector, u32 value)
 {
 	switch (op) {
 	case UPIU_QUERY_OPCODE_NOP:
@@ -3758,7 +3758,16 @@ static bool ufs_guard_query_ok(u8 op, u8 idn)
 	case UPIU_QUERY_OPCODE_CLEAR_FLAG:
 		return idn == QUERY_FLAG_IDN_BKOPS_EN;
 	case UPIU_QUERY_OPCODE_WRITE_ATTR:
-		return idn == QUERY_ATTR_IDN_EE_CONTROL;
+		if (idn == QUERY_ATTR_IDN_EE_CONTROL)
+			return true;
+		/*
+		 * bActiveICCLevel: 4.4 writes it once per boot, computed from
+		 * the power descriptor and the regulator limits (0x0F on the
+		 * 3T board; the same value was read back under 4.4). Only the
+		 * device-level attribute, only valid levels.
+		 */
+		return idn == QUERY_ATTR_IDN_ACTIVE_ICC_LVL && index == 0 &&
+		       selector == 0 && value <= 0x0F;
 	default:
 		return false;
 	}
@@ -3814,7 +3823,9 @@ static bool ufshcd_query_write_allowed(struct ufs_hba *hba,
 	/* only the standard read/write query functions are expected */
 	if ((func == UPIU_QUERY_FUNC_STANDARD_READ_REQUEST ||
 	     func == UPIU_QUERY_FUNC_STANDARD_WRITE_REQUEST) &&
-	    ufs_guard_query_ok(op, idn))
+	    ufs_guard_query_ok(op, idn, req->upiu_req.index,
+			       req->upiu_req.selector,
+			       be32_to_cpu(req->upiu_req.value)))
 		return true;
 
 	dev_err(hba->dev,
@@ -3847,23 +3858,26 @@ static bool ufshcd_scsi_write_blocked(struct ufs_hba *hba,
 static int __init ufs_guard_selftest(void)
 {
 	struct {
-		u8 op, idn;
+		u8 op, idn, index;
+		u32 value;
 		bool ok;
 	} q[] = {
-		{ UPIU_QUERY_OPCODE_READ_ATTR,  QUERY_ATTR_IDN_REF_CLK_FREQ, true },
-		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_FDEVICEINIT, true },
-		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_BKOPS_EN, true },
-		{ UPIU_QUERY_OPCODE_CLEAR_FLAG, QUERY_FLAG_IDN_BKOPS_EN, true },
-		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_EE_CONTROL, true },
-		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_REF_CLK_FREQ, false },
-		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_BOOT_LU_EN, false },
-		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_ACTIVE_ICC_LVL, false },
-		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_CONF_DESC_LOCK, false },
-		{ UPIU_QUERY_OPCODE_WRITE_DESC, QUERY_DESC_IDN_CONFIGURATION, false },
-		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_PERMANENT_WPE, false },
-		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_PWR_ON_WPE, false },
-		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_PURGE_ENABLE, false },
-		{ UPIU_QUERY_OPCODE_TOGGLE_FLAG, QUERY_FLAG_IDN_BKOPS_EN, false },
+		{ UPIU_QUERY_OPCODE_READ_ATTR,  QUERY_ATTR_IDN_REF_CLK_FREQ, 0, 0, true },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_FDEVICEINIT, 0, 0, true },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_BKOPS_EN, 0, 0, true },
+		{ UPIU_QUERY_OPCODE_CLEAR_FLAG, QUERY_FLAG_IDN_BKOPS_EN, 0, 0, true },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_EE_CONTROL, 0, 0x4, true },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_REF_CLK_FREQ, 0, 0, false },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_BOOT_LU_EN, 0, 1, false },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_ACTIVE_ICC_LVL, 0, 0x0F, true },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_ACTIVE_ICC_LVL, 0, 0x10, false },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_ACTIVE_ICC_LVL, 1, 0x0F, false },
+		{ UPIU_QUERY_OPCODE_WRITE_ATTR, QUERY_ATTR_IDN_CONF_DESC_LOCK, 0, 1, false },
+		{ UPIU_QUERY_OPCODE_WRITE_DESC, QUERY_DESC_IDN_CONFIGURATION, 0, 0, false },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_PERMANENT_WPE, 0, 0, false },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_PWR_ON_WPE, 0, 0, false },
+		{ UPIU_QUERY_OPCODE_SET_FLAG,   QUERY_FLAG_IDN_PURGE_ENABLE, 0, 0, false },
+		{ UPIU_QUERY_OPCODE_TOGGLE_FLAG, QUERY_FLAG_IDN_BKOPS_EN, 0, 0, false },
 	};
 	struct {
 		u8 op, lun;
@@ -3885,7 +3899,8 @@ static int __init ufs_guard_selftest(void)
 	int i, bad = 0;
 
 	for (i = 0; i < ARRAY_SIZE(q); i++)
-		if (ufs_guard_query_ok(q[i].op, q[i].idn) != q[i].ok) {
+		if (ufs_guard_query_ok(q[i].op, q[i].idn, q[i].index, 0,
+				       q[i].value) != q[i].ok) {
 			pr_emerg("ufs_write_guard: self-test query %d (op 0x%x idn 0x%x) FAILED\n",
 				 i, q[i].op, q[i].idn);
 			bad++;
@@ -9181,12 +9196,14 @@ reinit:
 	}
 
 	/*
-	 * bActiveICCLevel is volatile for UFS device (as per latest v2.1 spec)
-	 * and for removable UFS card as well, hence always set the parameter.
-	 * Note: Error handler may issue the device reset hence resetting
-	 *       bActiveICCLevel as well so it is always safe to set this here.
+	 * Like the OnePlus 4.4 driver, write bActiveICCLevel once per boot
+	 * only (4.4: ufshcd_init_icc_levels() behind is_init_prefetch), not
+	 * again after every error handler reset or re-probe.
 	 */
-	ufshcd_set_active_icc_lvl(hba);
+	if (!hba->active_icc_lvl_done) {
+		ufshcd_set_active_icc_lvl(hba);
+		hba->active_icc_lvl_done = true;
+	}
 
 	/* set the state as operational after switching to desired gear */
 	hba->ufshcd_state = UFSHCD_STATE_OPERATIONAL;
