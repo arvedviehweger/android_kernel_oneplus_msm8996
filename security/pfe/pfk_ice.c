@@ -29,6 +29,7 @@
 /** global definitions		 **/
 /**********************************/
 
+#define TZ_ES_SET_ICE_KEY 0x2
 #define TZ_ES_INVALIDATE_ICE_KEY 0x3
 #define TZ_ES_CONFIG_SET_ICE_KEY 0x4
 
@@ -55,11 +56,22 @@
 	TZ_SYSCALL_PARAM_TYPE_BUF_RW, TZ_SYSCALL_PARAM_TYPE_VAL, \
 	TZ_SYSCALL_PARAM_TYPE_VAL, TZ_SYSCALL_PARAM_TYPE_VAL)
 
+#define TZ_ES_SET_ICE_KEY_ID \
+	TZ_SYSCALL_CREATE_SMC_ID(TZ_OWNER_SIP, TZ_SVC_ES, TZ_ES_SET_ICE_KEY)
+
+#define TZ_ES_SET_ICE_KEY_PARAM_ID \
+	TZ_SYSCALL_CREATE_PARAM_ID_5( \
+		TZ_SYSCALL_PARAM_TYPE_VAL, \
+		TZ_SYSCALL_PARAM_TYPE_BUF_RW, TZ_SYSCALL_PARAM_TYPE_VAL, \
+		TZ_SYSCALL_PARAM_TYPE_BUF_RW, TZ_SYSCALL_PARAM_TYPE_VAL)
+
 #define CONTEXT_SIZE 0x1000
 
 #define ICE_BUFFER_SIZE 64
 
+#ifndef CONFIG_PFK_ICE_LEGACY_SET_KEY
 static uint8_t ice_buffer[ICE_BUFFER_SIZE];
+#endif
 
 enum {
 	ICE_CIPHER_MODE_XTS_128 = 0,
@@ -68,6 +80,48 @@ enum {
 	ICE_CIPHER_MODE_CBC_256 = 4
 };
 
+#ifdef CONFIG_PFK_ICE_LEGACY_SET_KEY
+/*
+ * msm8996: the same call as the 4.4 kernel (qti_pfk_ice_set_key() there):
+ * TZ_ES_SET_ICE_KEY with the 32 byte key and the 32 byte salt in two
+ * buffers, scm_call2() with its -EBUSY retries. The data unit is fixed by
+ * the hardware/TZ here (4 KB DUN for UFS, programmed per request through
+ * the ICE CTRL_INFO registers), so it is not passed.
+ */
+#define ICE_KEY_SIZE 32
+#define ICE_SALT_SIZE 32
+
+static uint8_t ice_key[ICE_KEY_SIZE];
+static uint8_t ice_salt[ICE_SALT_SIZE];
+
+static int set_key(uint32_t index, const uint8_t *key, const uint8_t *salt,
+		unsigned int data_unit)
+{
+	struct scm_desc desc = {0};
+	int ret;
+
+	memset(ice_key, 0, sizeof(ice_key));
+	memset(ice_salt, 0, sizeof(ice_salt));
+	memcpy(ice_key, key, sizeof(ice_key));
+	memcpy(ice_salt, salt, sizeof(ice_salt));
+
+	dmac_flush_range(ice_key, ice_key + sizeof(ice_key));
+	dmac_flush_range(ice_salt, ice_salt + sizeof(ice_salt));
+
+	desc.arginfo = TZ_ES_SET_ICE_KEY_PARAM_ID;
+	desc.args[0] = index;
+	desc.args[1] = virt_to_phys(ice_key);
+	desc.args[2] = sizeof(ice_key);
+	desc.args[3] = virt_to_phys(ice_salt);
+	desc.args[4] = sizeof(ice_salt);
+
+	ret = scm_call2(TZ_ES_SET_ICE_KEY_ID, &desc);
+	if (ret)
+		pr_err("%s:SCM call Error: 0x%x\n", __func__, ret);
+
+	return ret;
+}
+#else
 static int set_key(uint32_t index, const uint8_t *key, const uint8_t *salt,
 		unsigned int data_unit)
 {
@@ -104,6 +158,7 @@ static int set_key(uint32_t index, const uint8_t *key, const uint8_t *salt,
 
 	return ret;
 }
+#endif
 
 static int clear_key(uint32_t index)
 {

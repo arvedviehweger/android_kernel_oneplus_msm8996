@@ -117,14 +117,16 @@ static int validate_user_key(struct fscrypt_info *crypt_info,
 		res = -ENOKEY;
 		goto out;
 	}
-	/* If we don't need to derive, we still want to do everything
-	 * up until now to validate the key. It's cleaner to fail now
-	 * than to fail in block I/O.
+	/*
+	 * The OnePlus 4.4 kernel (fs/ext4/crypto_key.c, policy v1 without
+	 * HEH) derives a per-file key for every mode, ICE ("private") data
+	 * included: AES-128-ECB of the master key with the file nonce. The
+	 * ICE gets the first half of it as key and the second as salt. Do
+	 * the same, or 4.14 would use other keys than 4.4 for the files on
+	 * an existing /data.
 	 */
-	if (!is_private_data_mode(crypt_info)) {
-		res = derive_key_aes(ctx->nonce, master_key,
-				crypt_info->ci_raw_key);
-	} else {
+	if (!IS_ENABLED(CONFIG_PFK_ICE_LEGACY_SET_KEY) &&
+	    is_private_data_mode(crypt_info)) {
 		/* Inline encryption: no key derivation required because IVs are
 		 * assigned based on iv_sector.
 		 */
@@ -133,6 +135,9 @@ static int validate_user_key(struct fscrypt_info *crypt_info,
 		memcpy(crypt_info->ci_raw_key,
 			master_key->raw, sizeof(crypt_info->ci_raw_key));
 		res = 0;
+	} else {
+		res = derive_key_aes(ctx->nonce, master_key,
+				crypt_info->ci_raw_key);
 	}
 out:
 	up_read(&keyring_key->sem);

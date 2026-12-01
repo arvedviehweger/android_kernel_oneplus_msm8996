@@ -36,4 +36,15 @@ config PFK_WRAPPED_KEY_SUPPORTED
 		Adds wrapped key support in PFK driver. Instead of setting
 		the key directly in ICE, it unwraps the key and sets the key
 		in ICE.
+
+config PFK_ICE_LEGACY_SET_KEY
+	bool "Load ICE keys with the legacy TZ call (msm8996)"
+	depends on PFK
+	default n
+	help
+		Load per-file keys into ICE with TZ_ES_SET_ICE_KEY (key and
+		salt in two 32 byte buffers), as the msm8996 4.4 kernels do,
+		instead of TZ_ES_CONFIG_SET_ICE_KEY (one 64 byte buffer plus
+		cipher mode and data unit) of newer targets. The msm8996
+		TrustZone has only been used with the legacy call.
 endmenu
