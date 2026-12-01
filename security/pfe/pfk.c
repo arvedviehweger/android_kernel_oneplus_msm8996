@@ -206,14 +206,22 @@ static struct inode *pfk_bio_get_inode(const struct bio *bio)
 	if (!bio->bi_io_vec->bv_page)
 		return NULL;
 
-	if (PageAnon(bio->bi_io_vec->bv_page)) {
-		struct inode *inode;
+	/*
+	 * Using direct-io (O_DIRECT) without page cache. Check this first
+	 * for every bio like the OnePlus 4.4 kernel: with a loop device in
+	 * direct-io mode (APEX images on FBE /data) the pages belong to the
+	 * loop device or dm-verity, not to anonymous memory, and the page
+	 * mapping would name the unencrypted block device instead of the
+	 * encrypted backing file (stage 3b run 5: dm-verity found
+	 * ciphertext).
+	 */
+	{
+		struct inode *inode = dio_bio_get_inode((struct bio *)bio);
 
-		/* Using direct-io (O_DIRECT) without page cache */
-		inode = dio_bio_get_inode((struct bio *)bio);
-		pr_debug("inode on direct-io, inode = 0x%pK.\n", inode);
-
-		return inode;
+		if (inode) {
+			pr_debug("inode on direct-io, inode = 0x%pK.\n", inode);
+			return inode;
+		}
 	}
 
 	if (!page_mapping(bio->bi_io_vec->bv_page))
