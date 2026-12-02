@@ -720,7 +720,18 @@
 	/delete-property/ qcom,wsa-aux-dev-prefix;
 };
 
+/*
+ * Like 4.4, the WCD9335 MCLK ("wcd_clk") is the PMI clock: RPM div_clk1
+ * out of PM8994 GPIO 15 (func1 hog in &pm8994_gpios). The OnePlus 3 does
+ * not route the SPKR_I2S OSR pin (GPIO 69), so 4.4 dropped the pinctrl
+ * here and its AP clk2 prepare became a no-op. The 4.14 driver insists on
+ * pinctrl when qcom,use-pinctrl is set and failed its probe with -EINVAL,
+ * so tasha_probe could not get wcd_clk and the codec never registered.
+ */
 &clock_audio {
+	qcom,codec-ext-clk-src = <0>;		/* AUDIO_EXT_CLK_PMI */
+	/delete-property/ qcom,use-pinctrl;
+	/delete-property/ pinctrl-names;
 	/delete-property/ pinctrl-0;
 	/delete-property/ pinctrl-1;
 };
