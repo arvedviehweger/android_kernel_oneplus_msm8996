@@ -645,6 +645,37 @@ void op3_irq_end(struct op3_irq_rec *rec)
 	rec->t1 = sched_clock();
 }
 
+extern unsigned int op3_fe_norun, op3_fe_disabled, op3_fe_remask,
+	op3_fe_last_irq;
+
+static void op3_irq_state_dump(unsigned int irq)
+{
+	struct irq_desc *desc = irq_to_desc(irq);
+	bool pend = false, act = false, msk = false;
+	int rp, ra, rm;
+
+	if (!desc)
+		return;
+	rp = irq_get_irqchip_state(irq, IRQCHIP_STATE_PENDING, &pend);
+	ra = irq_get_irqchip_state(irq, IRQCHIP_STATE_ACTIVE, &act);
+	rm = irq_get_irqchip_state(irq, IRQCHIP_STATE_MASKED, &msk);
+	pr_info("op3irq state irq %u hw %lu chip %s depth %u irqd %08x istate %08x action %s tot %u\n",
+		irq, desc->irq_data.hwirq,
+		desc->irq_data.chip ? desc->irq_data.chip->name : "-",
+		desc->depth, ACCESS_PRIVATE(desc->irq_data.common, state_use_accessors), desc->istate,
+		desc->action ? desc->action->name : "-", desc->tot_count);
+	pr_info("op3irq state irq %u chip: pending %d(%d) active %d(%d) masked %d(%d)\n",
+		irq, pend, rp, act, ra, msk, rm);
+	if (desc->irq_data.parent_data)
+		pr_info("op3irq state irq %u parent hw %lu chip %s irqd %08x\n",
+			irq, desc->irq_data.parent_data->hwirq,
+			desc->irq_data.parent_data->chip ?
+			desc->irq_data.parent_data->chip->name : "-",
+			ACCESS_PRIVATE(desc->irq_data.parent_data->common, state_use_accessors));
+	pr_info("op3irq fasteoi: no-run %u disabled %u re-masked %u last irq %u\n",
+		op3_fe_norun, op3_fe_disabled, op3_fe_remask, op3_fe_last_irq);
+}
+
 void op3_irq_ring_dump(int cpu)
 {
 	struct op3_irq_ring *ring = per_cpu_ptr(&op3_irq_ring, cpu);
@@ -661,6 +692,12 @@ void op3_irq_ring_dump(int cpu)
 			desc && desc->action ? desc->action->name :
 				(rec->irq >= 1000 ? "softirq" : "-"),
 			rec->t0, rec->t1);
+	}
+	if (cpu == 0 && n >= 2) {
+		u32 irq = ring->r[(n - 2) % OP3_IRQ_RING].irq;
+
+		if (irq < 1000)
+			op3_irq_state_dump(irq);
 	}
 }
 

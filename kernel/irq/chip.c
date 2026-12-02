@@ -669,14 +669,20 @@ static void cond_unmask_eoi_irq(struct irq_desc *desc, struct irq_chip *chip)
  *	for modern forms of interrupt handlers, which handle the flow
  *	details in hardware, transparently.
  */
+/* STAGE 3C ONLY: handle_fasteoi_irq paths that skip the handler */
+unsigned int op3_fe_norun, op3_fe_disabled, op3_fe_remask, op3_fe_last_irq;
+
 void handle_fasteoi_irq(struct irq_desc *desc)
 {
 	struct irq_chip *chip = desc->irq_data.chip;
 
 	raw_spin_lock(&desc->lock);
 
-	if (!irq_may_run(desc))
+	if (!irq_may_run(desc)) {
+		op3_fe_norun++;
+		op3_fe_last_irq = desc->irq_data.irq;
 		goto out;
+	}
 
 	desc->istate &= ~(IRQS_REPLAY | IRQS_WAITING);
 
@@ -686,6 +692,16 @@ void handle_fasteoi_irq(struct irq_desc *desc)
 	 */
 	if (unlikely(!desc->action || irqd_irq_disabled(&desc->irq_data))) {
 		desc->istate |= IRQS_PENDING;
+		op3_fe_disabled++;
+		op3_fe_last_irq = desc->irq_data.irq;
+		/*
+		 * STAGE 3C ONLY: the core thinks the line is masked, yet it
+		 * fires again (run 11 B7, kgsl-3d0): mask at the chip again.
+		 */
+		if (irqd_irq_masked(&desc->irq_data) && chip->irq_mask) {
+			op3_fe_remask++;
+			chip->irq_mask(&desc->irq_data);
+		}
 		mask_irq(desc);
 		goto out;
 	}
