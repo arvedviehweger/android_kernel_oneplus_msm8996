@@ -957,6 +957,20 @@
 			#address-cells = <3>;
 			#size-cells = <2>;
 			reg = <0 0 0 0 0>;
+
+			/*
+			 * QCA6174 at 01:00.0. qcacld uses its INTx line
+			 * (4.4: "num_desired MSI set to 0", IRQ = SPI 244
+			 * int_a). The interrupt-map above lacks the GIC
+			 * unit-address cell (#address-cells = <1>), so 4.14
+			 * resolves no IRQ for the endpoint (irq 0) and the
+			 * host driver probe fails. Name it here.
+			 */
+			wlan_ep: wlan@0 {
+				reg = <0x10000 0 0 0 0>;
+				interrupts-extended =
+					<&intc GIC_SPI 244 IRQ_TYPE_LEVEL_HIGH>;
+			};
 		};
 	};
 
