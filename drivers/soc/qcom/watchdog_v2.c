@@ -39,6 +39,7 @@
 #include <asm/irq_regs.h>
 #include <linux/irqdesc.h>
 #include <linux/kernel_stat.h>
+void op3_irq_ring_dump(int cpu);
 
 #define MODULE_NAME "msm_watchdog"
 #define WDT0_ACCSCSSNBARK_INT 0
@@ -561,12 +562,14 @@ static irqreturn_t wdog_bark_handler(int irq, void *dev_id)
 			if (!desc)
 				continue;
 			c0 = kstat_irqs_cpu(cpu, 0);
-			if (c0 > 50000)
+			if (c0 > 5000)
 				pr_info("wdog: irq %d hwirq %lu %s cpu0 %u\n", cpu,
 					desc->irq_data.hwirq,
 					desc->action ? desc->action->name : "-",
 					c0);
 		}
+		for_each_online_cpu(cpu)
+			op3_irq_ring_dump(cpu);
 		if (wdog_dd->watchdog_task)
 			sched_show_task(wdog_dd->watchdog_task);
 		if (regs)
