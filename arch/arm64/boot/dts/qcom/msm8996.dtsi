@@ -1680,6 +1680,20 @@
 	qcom,smd {
 		compatible = "qcom,smd";
 
+		/*
+		 * 4.4 qcom,smd-modem: edge 0, IRQ 449, bit 0x1000. The
+		 * modem serves IPCRTR here (4.4 ipc_router_modem_xprt uses
+		 * glink "smd_trans"), so QMI to the modem (rmtfs, ssctl,
+		 * RIL) needs this edge.
+		 */
+		modem {
+			interrupts = <GIC_SPI 449 IRQ_TYPE_EDGE_RISING>;
+			qcom,ipc = <&apcs_glb 0x10 12>;
+			qcom,smd-edge = <0>;
+			qcom,remote-pid = <1>;
+			label = "modem";
+		};
+
 		adsp {
 			interrupts = <GIC_SPI 156 IRQ_TYPE_EDGE_RISING>;
 			qcom,ipc = <&apcs_glb 0x10 8>;
