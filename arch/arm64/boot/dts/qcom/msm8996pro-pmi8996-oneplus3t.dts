@@ -10,10 +10,9 @@
 
 #include "msm8996pro.dtsi"
 #include "pmi8996.dtsi"
-#include "msm8996-sde-overlay.dtsi"
 #include "msm8996-mtp.dtsi"
 #include "msm8996-oneplus3-common.dtsi"
-#include "msm8996-oneplus3-sde-display.dtsi"
+#include "msm8996-oneplus3-mdss-display.dtsi"
 #include "msm8996-oneplus3-camera.dtsi"
 
 / {
@@ -24,8 +23,8 @@
 };
 
 /* Fallback if the LK passes no mdss_mdp.panel (the OnePlus 3T normally has the S6E3FA5) */
-&dsi_s6e3fa5_cmd_display {
-	qcom,dsi-display-active;
+&mdss_dsi0 {
+	qcom,dsi-pref-prim-pan = <&dsi_samsung_s6e3fa5_1080p_cmd>;
 };
 
 /* 3400 mAh 4.4 V battery */
