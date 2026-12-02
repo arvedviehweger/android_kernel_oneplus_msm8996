@@ -1606,7 +1606,7 @@
 		glink_adsp: adsp {
 			qcom,remote-pid = <2>;
 			transport = "smem";
-			mboxes = <&apcs_glb 8>;
+			mboxes = <&apcs_glb 9>;
 			mbox-names = "adsp_smem";
 			interrupts = <GIC_SPI 157 IRQ_TYPE_EDGE_RISING>;
 
@@ -1641,7 +1641,7 @@
 		glink_slpi: slpi {
 			qcom,remote-pid = <3>;
 			transport = "smem";
-			mboxes = <&apcs_glb 25>;
+			mboxes = <&apcs_glb 27>;
 			mbox-names = "dsps_smem";
 			interrupts = <GIC_SPI 179 IRQ_TYPE_EDGE_RISING>;
 
