@@ -432,7 +432,8 @@
 	};
 
 	apcs_glb: mailbox@9820000 {
-		compatible = "qcom,msm8996-apcs-hmss-global";
+		/* syscon: the SMD edges below ring it via qcom,ipc */
+		compatible = "qcom,msm8996-apcs-hmss-global", "syscon";
 		reg = <0x9820000 0x1000>;
 
 		#mbox-cells = <1>;
@@ -1664,6 +1665,44 @@
 				qcom,glink-channels = "glink_ssr";
 				qcom,notify-edges = <&glink_modem>,
 						    <&glink_adsp>;
+			};
+		};
+	};
+
+	/*
+	 * 4.4 (msm8996.dtsi qcom,smd-adsp / qcom,smd-dsps): the ADSP and
+	 * SLPI firmware serve fastrpcsmd-apps-dsp, IPCRTR and
+	 * apr_audio_svc on legacy SMD. Edge ids, IRQs and the outgoing
+	 * IPC bits (0x100, 0x2000000 at APCS +0x10) are taken 1:1.
+	 * The node names must stay "adsp" and "dsps": adsprpc maps the
+	 * rpmsg parent node name to the fastrpc domain.
+	 */
+	qcom,smd {
+		compatible = "qcom,smd";
+
+		adsp {
+			interrupts = <GIC_SPI 156 IRQ_TYPE_EDGE_RISING>;
+			qcom,ipc = <&apcs_glb 0x10 8>;
+			qcom,smd-edge = <1>;
+			qcom,remote-pid = <2>;
+			label = "adsp";
+
+			qcom,msm_fastrpc_smd {
+				compatible = "qcom,msm-fastrpc-rpmsg";
+				qcom,smd-channels = "fastrpcsmd-apps-dsp";
+			};
+		};
+
+		dsps {
+			interrupts = <GIC_SPI 176 IRQ_TYPE_EDGE_RISING>;
+			qcom,ipc = <&apcs_glb 0x10 25>;
+			qcom,smd-edge = <3>;
+			qcom,remote-pid = <3>;
+			label = "dsps";
+
+			qcom,msm_fastrpc_smd {
+				compatible = "qcom,msm-fastrpc-rpmsg";
+				qcom,smd-channels = "fastrpcsmd-apps-dsp";
 			};
 		};
 	};
