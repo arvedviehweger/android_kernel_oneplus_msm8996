@@ -624,7 +624,9 @@ static int __init audio_notifier_init(void)
 {
 	int ret;
 
+#ifdef MODULE
 	audio_notifier_subsys_init();
+#endif
 
 	ret = audio_pdr_register(&pdr_nb);
 	if (ret < 0) {
@@ -634,11 +636,27 @@ static int __init audio_notifier_init(void)
 	}
 
 	/* Do not return error since PDR enablement is not critical */
+#ifdef MODULE
 	audio_notifier_late_init();
+#else
+	/*
+	 * Built in, clients (APR) may register from here on; whether they go
+	 * to PDR or SSR is decided by the PDR framework callback or by
+	 * audio_notifier_late_init(), as on 4.4.
+	 */
+	audio_notif_drv_registered = true;
+#endif
 
 	return 0;
 }
+#ifdef MODULE
 module_init(audio_notifier_init);
+#else
+/* 4.4 initcall levels, see audio_pdr.c */
+subsys_initcall(audio_notifier_subsys_init);
+module_init(audio_notifier_init);
+late_initcall(audio_notifier_late_init);
+#endif
 
 static void __exit audio_notifier_exit(void)
 {

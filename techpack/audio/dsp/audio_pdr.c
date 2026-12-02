@@ -156,7 +156,9 @@ static int __init audio_pdr_late_init(void)
 {
 	int ret;
 
+#ifdef MODULE
 	audio_pdr_subsys_init();
+#endif
 
 	ret = get_service_location(
 		audio_pdr_services[AUDIO_PDR_DOMAIN_ADSP].client_name,
@@ -171,7 +173,21 @@ static int __init audio_pdr_late_init(void)
 
 	return ret;
 }
+#ifdef MODULE
 module_init(audio_pdr_late_init);
+#else
+/*
+ * Built in, keep the 4.4 initcall levels: the callback list must exist
+ * before audio_notifier registers on it (module_init), and the locator
+ * lookup must only start after that. With both at module_init the
+ * locator work could fail and call an empty list before audio_notifier
+ * was registered (and the late srcu_init_notifier_head() would wipe an
+ * earlier registration), leaving PDR_ADSP at UNINIT forever: APR never
+ * got the ADSP UP event, q6core/sound-9335 were never populated.
+ */
+subsys_initcall(audio_pdr_subsys_init);
+late_initcall(audio_pdr_late_init);
+#endif
 
 static void __exit audio_pdr_late_exit(void)
 {
