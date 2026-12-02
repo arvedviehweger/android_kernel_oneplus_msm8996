@@ -2930,10 +2930,6 @@ int mdss_panel_get_intf_status(u32 disp_num, u32 intf_type)
 	return rc;
 }
 
-bool mdss_op3_hold = true;	/* STAGE 3C ONLY, see mdss.h */
-module_param_named(op3_hold, mdss_op3_hold, bool, 0644);
-EXPORT_SYMBOL(mdss_op3_hold);
-
 static int mdss_mdp_probe(struct platform_device *pdev)
 {
 	struct resource *res;
@@ -2943,8 +2939,6 @@ static int mdss_mdp_probe(struct platform_device *pdev)
 	uint32_t split_display = 0;
 	int num_of_display_on = 0;
 	int i = 0;
-
-	MDSS_OP3_HOLD();
 
 	if (!pdev->dev.of_node) {
 		pr_err("MDP driver only supports device tree probe\n");

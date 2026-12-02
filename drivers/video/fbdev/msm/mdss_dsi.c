@@ -3441,8 +3441,6 @@ static int mdss_dsi_ctrl_probe(struct platform_device *pdev)
 	static int te_irq_registered;
 	struct mdss_panel_data *pdata;
 
-	MDSS_OP3_HOLD();
-
 	if (!pdev || !pdev->dev.of_node) {
 		pr_err("%s: pdev not found for DSI controller\n", __func__);
 		return -ENODEV;
@@ -4016,8 +4014,6 @@ static int mdss_dsi_probe(struct platform_device *pdev)
 	struct mdss_util_intf *util;
 	char *panel_cfg;
 	int rc = 0;
-
-	MDSS_OP3_HOLD();
 
 	util = mdss_get_util_intf();
 	if (util == NULL) {
