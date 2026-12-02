@@ -41,6 +41,7 @@ static struct early_ramoops_buffer *erb;
 static size_t erb_size;
 static size_t erb_pos;	/* next write offset, always < erb_size */
 static size_t erb_used;	/* bytes of valid data, <= erb_size */
+static bool erb_fixmap;	/* erb came from early_memremap() */
 
 static int __init early_ramoops_param(char *p)
 {
@@ -101,6 +102,7 @@ void __init early_ramoops_log_init(void)
 		erb = early_memremap(early_ramoops_phys, early_ramoops_len);
 		if (!erb)
 			return;
+		erb_fixmap = true;
 	}
 	erb_size = early_ramoops_len - sizeof(*erb);
 	erb_pos = 0;
@@ -124,6 +126,12 @@ static int __init early_ramoops_log_stop(void)
 	unregister_console(&early_ramoops_console);
 	pr_info("early_ramoops: stopped, %zu of %zu bytes used\n",
 		erb_used, erb_size);
+	/* give the fixmap slot back (check_early_ioremap_leak runs later) */
+	if (erb_fixmap) {
+		early_memunmap(erb, early_ramoops_len);
+		erb_fixmap = false;
+	}
+	erb = NULL;
 	return 0;
 }
 late_initcall(early_ramoops_log_stop);
