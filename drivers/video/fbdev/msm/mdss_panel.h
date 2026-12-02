@@ -311,6 +311,7 @@ enum mdss_intf_events {
 #ifdef CONFIG_FB_MSM_MDSS_SPECIFIC_PANEL
 	MDSS_EVENT_DISP_ON,
 #endif	/* CONFIG_FB_MSM_MDSS_SPECIFIC_PANEL */
+	MDSS_EVENT_UPDATE_LIVEDISPLAY,
 	MDSS_EVENT_MAX,
 };
 
@@ -781,6 +782,8 @@ struct mdss_panel_hdr_properties {
 	u32 blackness_level;
 };
 
+struct mdss_livedisplay_ctx;
+
 struct mdss_panel_info {
 	u32 xres;
 	u32 yres;
@@ -920,6 +923,8 @@ struct mdss_panel_info {
 	 * configuring the event timer wakeup logic.
 	 */
 	u32 adjust_timer_delay_ms;
+
+	struct mdss_livedisplay_ctx *livedisplay;
 
 	/* debugfs structure for the panel */
 	struct mdss_panel_debugfs_info *debugfs_info;
