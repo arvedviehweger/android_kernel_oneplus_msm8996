@@ -1401,10 +1401,13 @@ static int mdss_fb_probe(struct platform_device *pdev)
 	mfd->mdp_fb_page_protection = MDP_FB_PAGE_PROTECTION_WRITECOMBINE;
 
 	mfd->ext_ad_ctrl = -1;
-	if (mfd->panel_info && mfd->panel_info->brightness_max > 0)
-		MDSS_BRIGHT_TO_BL(mfd->bl_level, backlight_led.brightness,
+	if (mfd->panel_info && mfd->panel_info->brightness_max > 0) {
+		u64 bl;
+
+		MDSS_BRIGHT_TO_BL(bl, backlight_led.brightness,
 		mfd->panel_info->bl_max, mfd->panel_info->brightness_max);
-	else
+		mfd->bl_level = bl;
+	} else
 		mfd->bl_level = 0;
 
 	mfd->bl_scale = 1024;
@@ -3808,9 +3811,12 @@ int mdss_fb_atomic_commit(struct fb_info *info,
 	mfd->msm_fb_backup.disp_commit.r_roi =  commit_v1->right_roi;
 	mfd->msm_fb_backup.disp_commit.flags =  commit_v1->flags;
 	if (commit_v1->flags & MDP_COMMIT_UPDATE_BRIGHTNESS) {
-		MDSS_BRIGHT_TO_BL(mfd->bl_extn_level, commit_v1->bl_level,
+		u64 bl;
+
+		MDSS_BRIGHT_TO_BL(bl, commit_v1->bl_level,
 			mfd->panel_info->bl_max,
 			mfd->panel_info->brightness_max);
+		mfd->bl_extn_level = bl;
 		if (!mfd->bl_extn_level && commit_v1->bl_level)
 			mfd->bl_extn_level = 1;
 	} else
