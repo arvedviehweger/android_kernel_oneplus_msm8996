@@ -368,6 +368,39 @@ static int mdss_dsi_regulator_init(struct platform_device *pdev,
 }
 
 #ifndef CONFIG_FB_MSM_MDSS_SPECIFIC_PANEL
+/*
+ * OnePlus 3/3T: the panel VDDI (1.8 V) comes from a load switch on
+ * qcom,lcd-vddi-en-gpio. Same order as vendor_lcd_power_on() in the
+ * OnePlus 4.4 kernel: on after the panel rails, 2 ms; off after the
+ * panel rails, 5 ms.
+ */
+static void mdss_dsi_lcd_vddi_set(struct mdss_dsi_ctrl_pdata *ctrl_pdata,
+				  int enable)
+{
+	int gpio = ctrl_pdata->lcd_vddi_en_gpio;
+
+	if (gpio <= 0 || !gpio_is_valid(gpio))
+		return;
+
+	if (enable) {
+		if (!ctrl_pdata->lcd_vddi_en_requested) {
+			if (gpio_request(gpio, "lcd_1v8_en")) {
+				pr_err("%s: request lcd 1v8 en gpio %d failed\n",
+				       __func__, gpio);
+				return;
+			}
+			ctrl_pdata->lcd_vddi_en_requested = true;
+		}
+		gpio_direction_output(gpio, 1);
+		usleep_range(2000, 2000);
+	} else if (ctrl_pdata->lcd_vddi_en_requested) {
+		gpio_set_value(gpio, 0);
+		usleep_range(5000, 5000);
+		gpio_free(gpio);
+		ctrl_pdata->lcd_vddi_en_requested = false;
+	}
+}
+
 static int mdss_dsi_panel_power_off(struct mdss_panel_data *pdata)
 {
 	int ret = 0;
@@ -398,6 +431,7 @@ static int mdss_dsi_panel_power_off(struct mdss_panel_data *pdata)
 		pr_err("%s: failed to disable vregs for %s\n",
 			__func__, __mdss_dsi_pm_name(DSI_PANEL_PM));
 
+	mdss_dsi_lcd_vddi_set(ctrl_pdata, 0);
 end:
 	return ret;
 }
@@ -423,6 +457,7 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 			__func__, __mdss_dsi_pm_name(DSI_PANEL_PM));
 		return ret;
 	}
+	mdss_dsi_lcd_vddi_set(ctrl_pdata, 1);
 
 	/*
 	 * If continuous splash screen feature is enabled, then we need to
@@ -4420,6 +4455,9 @@ static int mdss_dsi_parse_gpio_params(struct platform_device *ctrl_pdev,
 	if (!gpio_is_valid(ctrl_pdata->rst_gpio))
 		pr_err("%s:%d, reset gpio not specified\n",
 						__func__, __LINE__);
+
+	ctrl_pdata->lcd_vddi_en_gpio = of_get_named_gpio(ctrl_pdev->dev.of_node,
+			 "qcom,lcd-vddi-en-gpio", 0);
 
 	ctrl_pdata->lcd_mode_sel_gpio = of_get_named_gpio(
 			ctrl_pdev->dev.of_node, "qcom,panel-mode-gpio", 0);
