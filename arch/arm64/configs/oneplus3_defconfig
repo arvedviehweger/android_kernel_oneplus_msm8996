@@ -834,6 +834,8 @@ CONFIG_TOUCHSCREEN_SYNAPTICS_S3320_I2C_RMI=y
 CONFIG_TOUCHSCREEN_SYNAPTICS_S1302_I2C_RMI=y
 CONFIG_TRI_STATE_KEY=y
 CONFIG_FINGERPRINT_FPC1022=y
+# 4.4 sysfs paths (/sys/devices/soc/...) for the fpc blob and the genfs_contexts
+CONFIG_OF_LEGACY_SYSFS_ROOT=y
 # Handle based ION ABI for the 4.4 era vendor blobs (camera, GPU, audio, ...)
 CONFIG_ION_LEGACY_ABI=y
 CONFIG_NFC_PN544_OP=y
