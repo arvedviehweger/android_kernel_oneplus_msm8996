@@ -1112,6 +1112,28 @@ static int clk_byte2_determine_rate(struct clk_hw *hw,
 	return 0;
 }
 
+/*
+ * mdss_dsi sets the byte and pixel rates before the DSI PLL runs (link clocks
+ * are set before they are prepared). Without its source the RCG cannot finish
+ * CMD_UPDATE; the update stays pending and latches once the PLL is enabled.
+ * The 4.4 clock driver (rcg_update_config) only warned here. This clock core
+ * aborts the whole rate change on the error instead, so the DSI link clocks
+ * never started. Accept the pending update like 4.4. The root can look on
+ * (CMD_ROOT_OFF clear, branch left on by the bootloader with
+ * clk_ignore_unused) while the PLL behind it is off, so do not test it.
+ */
+static int clk_rcg2_dsi_configure(struct clk_rcg2 *rcg, const struct freq_tbl *f)
+{
+	int ret = clk_rcg2_configure(rcg, f);
+
+	if (ret == -EBUSY) {
+		pr_info("%s: source off, config update left pending\n",
+			clk_hw_get_name(&rcg->clkr.hw));
+		return 0;
+	}
+	return ret;
+}
+
 static int clk_byte2_set_rate(struct clk_hw *hw, unsigned long rate,
 			 unsigned long parent_rate)
 {
@@ -1136,7 +1158,7 @@ static int clk_byte2_set_rate(struct clk_hw *hw, unsigned long rate,
 			f.src = rcg->parent_map[i].src;
 			if (clk_rcg2_current_config(rcg, &f))
 				return 0;
-			return clk_rcg2_configure(rcg, &f);
+			return clk_rcg2_dsi_configure(rcg, &f);
 		}
 	}
 
@@ -1245,7 +1267,7 @@ static int clk_pixel_set_rate(struct clk_hw *hw, unsigned long rate,
 
 		if (clk_rcg2_current_config(rcg, &f))
 			return 0;
-		return clk_rcg2_configure(rcg, &f);
+		return clk_rcg2_dsi_configure(rcg, &f);
 	}
 	return -EINVAL;
 }
