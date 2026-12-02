@@ -11,7 +11,9 @@
  */
 
 #include <linux/delay.h>
+#include <linux/gpio.h>
 #include <linux/of.h>
+#include <linux/of_gpio.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/regulator/consumer.h>
 
@@ -42,6 +44,8 @@ static struct cnss_vreg_info cnss_vreg_info[] = {
 #define WLAN_EN_SLEEP			"wlan_en_sleep"
 
 #define BOOTSTRAP_DELAY			1000
+#define LEGACY_BOOTSTRAP_GPIO		"wlan-bootstrap-gpio"
+#define LEGACY_BOOTSTRAP_DELAY_MS	10
 #define WLAN_ENABLE_DELAY		1000
 
 int cnss_get_vreg(struct cnss_plat_data *plat_priv)
@@ -232,6 +236,44 @@ static int cnss_vreg_off(struct cnss_plat_data *plat_priv)
 	return ret;
 }
 
+/*
+ * The 4.4 cnss driver (qcacld-2.0 era) drives the QCA6174 bootstrap GPIO
+ * named by "wlan-bootstrap-gpio" high once at probe, as a plain GPIO
+ * output (no pinctrl state), waits 10 ms and keeps it high. cnss2 only
+ * knows "qcom,enable-bootstrap-gpio", which selects the bootstrap_active
+ * pinctrl state (16 mA, pull-up) instead. Keep the 4.4 behaviour for DTs
+ * that carry the legacy property and not the cnss2 one.
+ */
+static int cnss_get_legacy_bootstrap_gpio(struct cnss_plat_data *plat_priv)
+{
+	struct device *dev = &plat_priv->plat_dev->dev;
+	int gpio, ret;
+
+	if (of_find_property(dev->of_node, BOOTSTRAP_GPIO, NULL) ||
+	    !of_find_property(dev->of_node, LEGACY_BOOTSTRAP_GPIO, NULL))
+		return 0;
+
+	gpio = of_get_named_gpio(dev->of_node, LEGACY_BOOTSTRAP_GPIO, 0);
+	if (gpio < 0) {
+		cnss_pr_err("Failed to get %s, err = %d\n",
+			    LEGACY_BOOTSTRAP_GPIO, gpio);
+		return gpio;
+	}
+
+	ret = devm_gpio_request_one(dev, gpio, GPIOF_OUT_INIT_HIGH,
+				    LEGACY_BOOTSTRAP_GPIO);
+	if (ret) {
+		cnss_pr_err("Failed to request %s (%d), err = %d\n",
+			    LEGACY_BOOTSTRAP_GPIO, gpio, ret);
+		return ret;
+	}
+
+	msleep(LEGACY_BOOTSTRAP_DELAY_MS);
+	cnss_pr_dbg("%s (%d) driven high\n", LEGACY_BOOTSTRAP_GPIO, gpio);
+
+	return 0;
+}
+
 int cnss_get_pinctrl(struct cnss_plat_data *plat_priv)
 {
 	int ret = 0;
@@ -281,6 +323,10 @@ int cnss_get_pinctrl(struct cnss_plat_data *plat_priv)
 			goto out;
 		}
 	}
+
+	ret = cnss_get_legacy_bootstrap_gpio(plat_priv);
+	if (ret)
+		goto out;
 
 	return 0;
 out:
