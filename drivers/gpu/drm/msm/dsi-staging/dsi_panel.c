@@ -291,11 +291,19 @@ static int dsi_panel_gpio_request(struct dsi_panel *panel)
 		}
 	}
 
+	if (gpio_is_valid(r_config->vddi_en_gpio)) {
+		rc = gpio_request(r_config->vddi_en_gpio, "lcd_1v8_en");
+		if (rc) {
+			pr_err("request for lcd_1v8_en failed, rc=%d\n", rc);
+			goto error_release_disp_en;
+		}
+	}
+
 	if (gpio_is_valid(panel->bl_config.en_gpio)) {
 		rc = gpio_request(panel->bl_config.en_gpio, "bklt_en_gpio");
 		if (rc) {
 			pr_err("request for bklt_en_gpio failed, rc=%d\n", rc);
-			goto error_release_disp_en;
+			goto error_release_vddi_en;
 		}
 	}
 
@@ -311,6 +319,9 @@ static int dsi_panel_gpio_request(struct dsi_panel *panel)
 error_release_mode_sel:
 	if (gpio_is_valid(panel->bl_config.en_gpio))
 		gpio_free(panel->bl_config.en_gpio);
+error_release_vddi_en:
+	if (gpio_is_valid(r_config->vddi_en_gpio))
+		gpio_free(r_config->vddi_en_gpio);
 error_release_disp_en:
 	if (gpio_is_valid(r_config->disp_en_gpio))
 		gpio_free(r_config->disp_en_gpio);
@@ -331,6 +342,9 @@ static int dsi_panel_gpio_release(struct dsi_panel *panel)
 
 	if (gpio_is_valid(r_config->disp_en_gpio))
 		gpio_free(r_config->disp_en_gpio);
+
+	if (gpio_is_valid(r_config->vddi_en_gpio))
+		gpio_free(r_config->vddi_en_gpio);
 
 	if (gpio_is_valid(panel->bl_config.en_gpio))
 		gpio_free(panel->bl_config.en_gpio);
@@ -472,6 +486,17 @@ static int dsi_panel_power_on(struct dsi_panel *panel)
 		goto exit;
 	}
 
+	/* 4.4 vendor_lcd_power_on(1): VDDI after the rails, then 2 ms */
+	if (gpio_is_valid(panel->reset_config.vddi_en_gpio)) {
+		rc = gpio_direction_output(panel->reset_config.vddi_en_gpio, 1);
+		if (rc) {
+			pr_err("[%s] failed to set lcd_1v8_en, rc=%d\n",
+			       panel->name, rc);
+			goto error_disable_vregs;
+		}
+		usleep_range(2000, 2000);
+	}
+
 	rc = dsi_panel_set_pinctrl_state(panel, true);
 	if (rc) {
 		pr_err("[%s] failed to set pinctrl, rc=%d\n", panel->name, rc);
@@ -497,6 +522,10 @@ error_disable_gpio:
 
 error_disable_vregs:
 	(void)dsi_pwr_enable_regulator(&panel->power_info, false);
+	if (gpio_is_valid(panel->reset_config.vddi_en_gpio)) {
+		gpio_set_value(panel->reset_config.vddi_en_gpio, 0);
+		usleep_range(5000, 5000);
+	}
 
 exit:
 	return rc;
@@ -528,6 +557,12 @@ static int dsi_panel_power_off(struct dsi_panel *panel)
 	rc = dsi_pwr_enable_regulator(&panel->power_info, false);
 	if (rc)
 		pr_err("[%s] failed to enable vregs, rc=%d\n", panel->name, rc);
+
+	/* 4.4 vendor_lcd_power_on(0): VDDI off after the rails, then 5 ms */
+	if (gpio_is_valid(panel->reset_config.vddi_en_gpio)) {
+		gpio_set_value(panel->reset_config.vddi_en_gpio, 0);
+		usleep_range(5000, 5000);
+	}
 
 	return rc;
 #endif /* CONFIG_DRM_SDE_SPECIFIC_PANEL */
@@ -2311,6 +2346,11 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
 				 panel->name, rc);
 		}
 	}
+
+	panel->reset_config.vddi_en_gpio = utils->get_named_gpio(utils->data,
+						"qcom,lcd-vddi-en-gpio", 0);
+	if (!gpio_is_valid(panel->reset_config.vddi_en_gpio))
+		pr_debug("[%s] lcd-vddi-en-gpio is not set\n", panel->name);
 
 	panel->reset_config.lcd_mode_sel_gpio = utils->get_named_gpio(
 		utils->data, mode_set_gpio_name, 0);

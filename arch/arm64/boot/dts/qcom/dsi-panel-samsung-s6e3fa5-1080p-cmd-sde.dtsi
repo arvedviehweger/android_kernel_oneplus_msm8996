@@ -45,8 +45,11 @@
 		qcom,mdss-dsi-reset-sequence = <1 2>, <0 2>, <1 10>;
 		qcom,panel-supply-entries = <&oneplus3_panel_pwr_supply>;
 		qcom,platform-reset-gpio = <&tlmm 8 0>;
-		/* VDDI enable, qcom,lcd-vddi-en-gpio on 4.4 */
-		qcom,platform-en-gpio = <&tlmm 26 0>;
+		/*
+		 * VDDI (1.8 V) enable as on 4.4: on after the rails (+2 ms),
+		 * off after the rails (+5 ms), see dsi_panel_power_on/off
+		 */
+		qcom,lcd-vddi-en-gpio = <&tlmm 26 0>;
 		qcom,esd-check-enabled;
 		qcom,mdss-dsi-panel-status-check-mode = "te_signal_check";
 		qcom,ulps-enabled;

@@ -95,10 +95,23 @@
 
 &mdss_dsi0 {
 	qcom,cont-splash-enabled;
+	/*
+	 * MTP leftovers (msm8996-mtp.dtsi): TE GPIO 10 (4.4 uses 11 on the
+	 * display node), reset GPIO and a PM8994 GPIO 14 backlight enable.
+	 * dsi_ctrl does not read them; drop them so nothing can use them.
+	 */
+	/delete-property/ qcom,platform-te-gpio;
+	/delete-property/ qcom,platform-reset-gpio;
+	/delete-property/ qcom,platform-bklight-en-gpio;
 };
 
 /* Single DSI panel, no second DSI and no HDMI on the OnePlus 3 */
 &mdss_dsi1 {
+	status = "disabled";
+};
+
+/* 4.4: the DSI1 PHY is part of the disabled mdss_dsi_ctrl1 */
+&mdss_dsi_phy1 {
 	status = "disabled";
 };
 

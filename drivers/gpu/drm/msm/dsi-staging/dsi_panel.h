@@ -144,6 +144,8 @@ struct dsi_panel_reset_config {
 
 	int reset_gpio;
 	int disp_en_gpio;
+	/* OnePlus 3/3T VDDI (1.8 V) enable, qcom,lcd-vddi-en-gpio as on 4.4 */
+	int vddi_en_gpio;
 	int lcd_mode_sel_gpio;
 	u32 mode_sel_state;
 };
