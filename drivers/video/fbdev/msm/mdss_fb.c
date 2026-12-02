@@ -304,6 +304,13 @@ static void mdss_fb_set_bl_brightness(struct led_classdev *led_cdev,
 	if (!bl_lvl && value)
 		bl_lvl = 1;
 
+	/* STAGE 3C ONLY: why a backlight write does not reach the panel */
+	pr_info("op3bl: led write %d -> bl %d calib %d ext_bl %d bl_level %u allow %d unset %u scaled %u pwr %d splash %d\n",
+		value, bl_lvl, IS_CALIB_MODE_BL(mfd), mfd->ext_bl_ctrl,
+		mfd->bl_level, mfd->allow_bl_update, mfd->unset_bl_level,
+		mfd->bl_level_scaled, mfd->panel_power_state,
+		mfd->panel_info->cont_splash_enabled);
+
 	if (!IS_CALIB_MODE_BL(mfd) && (!mfd->ext_bl_ctrl || !value ||
 							!mfd->bl_level)) {
 		mutex_lock(&mfd->bl_lock);
@@ -2019,6 +2026,8 @@ void mdss_fb_update_backlight(struct msm_fb_data_type *mfd)
 	if (mfd->unset_bl_level == U32_MAX)
 		return;
 	mutex_lock(&mfd->bl_lock);
+	pr_info_ratelimited("op3bl: update_backlight unset %u allow %d\n",
+		mfd->unset_bl_level, mfd->allow_bl_update);
 	if (!mfd->allow_bl_update) {
 		pdata = dev_get_platdata(&mfd->pdev->dev);
 		if ((pdata) && (pdata->set_backlight)) {
