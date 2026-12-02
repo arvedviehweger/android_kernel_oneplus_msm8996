@@ -2604,7 +2604,7 @@
 	};
 
 	qcom,msm_fastrpc {
-		compatible = "qcom,msm-fastrpc-legacy-compute";
+		compatible = "qcom,msm-fastrpc-adsp";
 		qcom,fastrpc-legacy-remote-heap;
 
 		qcom,msm_fastrpc_compute_cb1 {
