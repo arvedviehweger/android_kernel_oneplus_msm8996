@@ -681,7 +681,12 @@ static int __clk_alpha_pll_set_rate(struct clk_hw *hw, unsigned long rate,
 	regmap_update_bits(pll->clkr.regmap, PLL_USER_CTL(pll),
 			   PLL_ALPHA_EN, PLL_ALPHA_EN);
 
-	if (clk_hw_is_enabled(hw)) {
+	/*
+	 * Decide on the state from before the reprogramming: a PLL without
+	 * dynamic update was switched off above, so asking the hardware now
+	 * would leave it off while the framework still counts it as enabled.
+	 */
+	if (pll_enabled) {
 		if (!(pll->flags & SUPPORTS_DYNAMIC_UPDATE))
 			rc = hw->init->ops->enable(hw);
 		else
