@@ -1110,7 +1110,10 @@ clk_alpha_pll_postdiv_round_rate(struct clk_hw *hw, unsigned long rate,
 	struct clk_alpha_pll_postdiv *pll = to_clk_alpha_pll_postdiv(hw);
 	const struct clk_div_table *table;
 
-	if (pll->width == 2)
+	/* A clock driver may limit the dividers (msm8996 mmpll2/8: 1, 2, 4) */
+	if (pll->post_div_table)
+		table = pll->post_div_table;
+	else if (pll->width == 2)
 		table = clk_alpha_2bit_div_table;
 	else
 		table = clk_alpha_div_table;

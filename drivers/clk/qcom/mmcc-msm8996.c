@@ -480,10 +480,23 @@ static struct clk_alpha_pll mmpll2_early = {
 	},
 };
 
+/*
+ * 4.4 clock-mmss-8996.c mmpll2/mmpll8_postdiv_clk: max_div 4, skip_odd_div,
+ * allow_div_one. Without this 4.14 picks /8 and /16 for the low GPU levels.
+ */
+static const struct clk_div_table mmpll_gfx_postdiv_table[] = {
+	{ 0x0, 1 },
+	{ 0x1, 2 },
+	{ 0x3, 4 },
+	{ }
+};
+
 static struct clk_alpha_pll_postdiv mmpll2 = {
 	.offset = 0x4100,
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_DEFAULT],
 	.width = 4,
+	.post_div_table = mmpll_gfx_postdiv_table,
+	.num_post_div = ARRAY_SIZE(mmpll_gfx_postdiv_table) - 1,
 	.clkr.hw.init = &(struct clk_init_data){
 		.name = "mmpll2",
 		.parent_names = (const char *[]){ "mmpll2_early" },
@@ -641,6 +654,8 @@ static struct clk_alpha_pll_postdiv mmpll8 = {
 	.offset = 0x4130,
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_DEFAULT],
 	.width = 4,
+	.post_div_table = mmpll_gfx_postdiv_table,
+	.num_post_div = ARRAY_SIZE(mmpll_gfx_postdiv_table) - 1,
 	.clkr.hw.init = &(struct clk_init_data){
 		.name = "mmpll8",
 		.parent_names = (const char *[]){ "mmpll8_early" },
