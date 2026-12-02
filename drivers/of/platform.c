@@ -70,6 +70,19 @@ EXPORT_SYMBOL(of_find_device_by_node);
  * mechanism for creating devices from device tree nodes.
  */
 
+/*
+ * Devices populated without a parent go below /sys/devices/platform
+ * since Linux 4.6. 4.4 put them directly below /sys/devices, so its
+ * userspace hardcodes paths like /sys/devices/soc/soc:fpc_fpc1020 and
+ * labels sysfs nodes by those paths (genfs_contexts).
+ */
+static inline struct device *of_platform_default_parent(struct device *parent)
+{
+	if (parent || IS_ENABLED(CONFIG_OF_LEGACY_SYSFS_ROOT))
+		return parent;
+	return &platform_bus;
+}
+
 /**
  * of_device_make_bus_id - Use the device node data to assign a unique name
  * @dev: pointer to device structure that is linked to a device tree node
@@ -149,7 +162,7 @@ struct platform_device *of_device_alloc(struct device_node *np,
 
 	dev->dev.of_node = of_node_get(np);
 	dev->dev.fwnode = &np->fwnode;
-	dev->dev.parent = parent ? : &platform_bus;
+	dev->dev.parent = of_platform_default_parent(parent);
 
 	if (bus_id)
 		dev_set_name(&dev->dev, "%s", bus_id);
@@ -243,7 +256,7 @@ static struct amba_device *of_amba_device_create(struct device_node *node,
 	/* setup generic device info */
 	dev->dev.of_node = of_node_get(node);
 	dev->dev.fwnode = &node->fwnode;
-	dev->dev.parent = parent ? : &platform_bus;
+	dev->dev.parent = of_platform_default_parent(parent);
 	dev->dev.platform_data = platform_data;
 	if (bus_id)
 		dev_set_name(&dev->dev, "%s", bus_id);

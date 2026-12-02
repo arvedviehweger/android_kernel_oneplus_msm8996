@@ -137,4 +137,17 @@ config OF_BATTERYDATA
 	help
 	  OpenFirmware BatteryData accessors
 
+config OF_LEGACY_SYSFS_ROOT
+	bool "Create device tree platform devices below /sys/devices"
+	help
+	  Linux 4.6 and later register the platform devices populated from
+	  the device tree without a parent below /sys/devices/platform.
+	  Older kernels put them directly below /sys/devices, so the sysfs
+	  paths of e.g. the "soc" bus were /sys/devices/soc/... instead of
+	  /sys/devices/platform/soc/...
+
+	  Say Y only for userspace that hardcodes the old paths (e.g.
+	  prebuilt vendor blobs or SELinux genfs_contexts written for a 4.4
+	  kernel). If unsure, say N.
+
 endif # OF
