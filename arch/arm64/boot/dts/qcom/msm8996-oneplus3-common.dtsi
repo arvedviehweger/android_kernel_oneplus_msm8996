@@ -1312,7 +1312,7 @@
  * not set up as a key and there is no KPDPWR+RESIN reset, debounce 62 us.
  */
 &spmi_bus {
-	pm8994@0 {
+	qcom,pm8994@0 {
 		qcom,power-on@800 {
 			qcom,pon-dbc-delay = <62>;
 

@@ -522,7 +522,7 @@
 
 /* SPM controlled regulators: */
 &spmi_bus {
-	pm8994@1 {
+	qcom,pm8994@1 {
 		/*
 		 * PM8994 S8 + S9 + S10 + S11 = 4 phase VDD_APCC supply
 		 * S11 is the gang leader.
@@ -548,7 +548,7 @@
 
 /* SPMI controlled regulators: */
 &spmi_bus {
-	pmi8994@3 {
+	qcom,pmi8994@3 {
 		/* PMI8994 S2 + S3 = 2 phase VDD_GFX supply */
 		pmi8994_s2: regulator@1700 {
 			compatible = "qcom,qpnp-regulator";

@@ -24,7 +24,7 @@
 };
 
 &spmi_bus {
-	pmi8994@2 {
+	qcom,pmi8994@2 {
 		bcl@4200 {
 			qcom,inhibit-derating-ua = <0>;
 		};

@@ -3213,7 +3213,7 @@
 };
 
 &spmi_bus {
-	pm8994@0 {
+	qcom,pm8994@0 {
 		qcom,power-on@800 {
 			qcom,s3-debounce = <16>;
 			qcom,s3-src = "resin";
@@ -3229,7 +3229,7 @@
 		};
 	};
 
-	pmi8994@2 {
+	qcom,pmi8994@2 {
 		qcom,power-on@800 {
 			qcom,s3-debounce = <128>;
 		};

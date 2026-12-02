@@ -4,7 +4,7 @@
 
 &spmi_bus {
 
-	pmi8994@2 {
+	qcom,pmi8994@2 {
 		compatible = "qcom,pmi8994", "qcom,spmi-pmic";
 		reg = <0x2 SPMI_USID>;
 		#address-cells = <2>;
@@ -331,7 +331,7 @@
 		};
 	};
 
-	pmi8994@3 {
+	qcom,pmi8994@3 {
 		compatible = "qcom,pmi8994", "qcom,spmi-pmic";
 		reg = <0x3 SPMI_USID>;
 		#address-cells = <2>;
