@@ -1837,7 +1837,21 @@ struct subsys_device *subsys_register(struct subsys_desc *desc)
 	spin_lock_init(&subsys->track.s_lock);
 	init_subsys_timer(desc);
 
-	subsys->id = ida_simple_get(&subsys_ida, 0, 0, GFP_KERNEL);
+	/*
+	 * Userspace (genfs_contexts for libmdmdetect/pm-service) expects the
+	 * subsysN numbering of the 4.4 kernel, which came from its probe
+	 * order. Let the DT pin it with "subsysN" aliases; other subsystems
+	 * get ids above the highest alias.
+	 */
+	ret = of_alias_get_id(ofnode, "subsys");
+	if (ret >= 0) {
+		subsys->id = ida_simple_get(&subsys_ida, ret, ret + 1,
+					    GFP_KERNEL);
+	} else {
+		ret = of_alias_get_highest_id("subsys");
+		subsys->id = ida_simple_get(&subsys_ida, max(ret + 1, 0), 0,
+					    GFP_KERNEL);
+	}
 	if (subsys->id < 0) {
 		wakeup_source_trash(&subsys->ssr_wlock);
 		ret = subsys->id;

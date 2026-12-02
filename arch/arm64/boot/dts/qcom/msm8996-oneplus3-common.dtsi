@@ -17,6 +17,17 @@
 / {
 	aliases {
 		i2c3 = &i2c_3;
+		/*
+		 * subsysN numbering of the 4.4 kernel; the LineageOS
+		 * genfs_contexts label .../subsysN/name by this path, and
+		 * pm-service (libmdmdetect) never boots the modem without it.
+		 */
+		subsys0 = "/soc/qcom,venus@ce0000";
+		subsys1 = "/soc/qcom,kgsl-hyp";
+		subsys2 = "/soc/qcom,cnss";
+		subsys3 = "/soc/qcom,lpass@9300000";
+		subsys4 = "/soc/qcom,ssc@1c00000";
+		subsys5 = "/soc/qcom,mss@2080000";
 	};
 
 	/* Same pstore region as on 4.4, so the bootloader keeps it */
