@@ -64,7 +64,7 @@
 
 		qcom,initial-pwrlevel = <2>;
 
-		qcom,idle-timeout = <80>; //msecs
+		qcom,idle-timeout = <64>; //msecs, as 4.4
 		/*
 		 * Timeout to enter deeper power saving state
 		 * from NAP.
@@ -98,18 +98,16 @@
 			<&clock_gpu GPU_GX_RBBMTIMER_CLK>,
 			<&clock_gcc GCC_BIMC_GFX_CLK>,
 			<&clock_gcc GCC_MMSS_BIMC_GFX_CLK>,
-			<&clock_mmss MMSS_MMAGIC_AHB_CLK>,
-			<&clock_gpu GPU_AON_ISENSE_CLK>;
+			<&clock_mmss MMSS_MMAGIC_AHB_CLK>;
 			/*
-			 * This is a fake clock meant to manage the vdd_gpu_mx
-			 * vreg. For us, vdd_gpu_mx == vdd_mx == s2_corner!!
+			 * 4.4 has a seventh clock, mx_clk: a fake clock that
+			 * votes vdd_gpu_mx (= vdd_mx = s2_corner). Here vdd_gfx
+			 * votes s2_corner together with gfx_corner (on the 821).
+			 * 4.4 does not hand GPU_AON_ISENSE_CLK to kgsl either.
 			 */
-			//<&clock_mmss clk_gpu_mx_clk>;
 
 		clock-names = "core_clk", "iface_clk", "rbbmtimer_clk",
-			"mem_clk", "mem_iface_clk", "alt_mem_iface_clk",
-			"alwayson_clk";
-			//"mx_clk";
+			"mem_clk", "mem_iface_clk", "alt_mem_iface_clk";
 
 		/* Bus Scale Settings */
 		qcom,gpubw-dev = <&gpubw>;
