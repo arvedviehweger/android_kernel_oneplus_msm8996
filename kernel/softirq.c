@@ -260,9 +260,6 @@ static inline void lockdep_softirq_end(bool in_hardirq) { }
 	deferred;					\
 })
 
-struct op3_irq_rec *op3_irq_begin(u32 irq);
-void op3_irq_end(struct op3_irq_rec *rec);
-
 asmlinkage __visible void __softirq_entry __do_softirq(void)
 {
 	unsigned long end = jiffies + MAX_SOFTIRQ_TIME;
@@ -308,12 +305,7 @@ restart:
 		kstat_incr_softirqs_this_cpu(vec_nr);
 
 		trace_softirq_entry(vec_nr);
-		{
-			struct op3_irq_rec *rec = op3_irq_begin(1000 + vec_nr);
-
-			h->action(h);
-			op3_irq_end(rec);
-		}
+		h->action(h);
 		trace_softirq_exit(vec_nr);
 		if (unlikely(prev_count != preempt_count())) {
 			pr_err("huh, entered softirq %u %s %p with preempt_count %08x, exited with %08x?\n",

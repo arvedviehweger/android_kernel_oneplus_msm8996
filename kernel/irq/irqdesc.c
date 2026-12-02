@@ -611,69 +611,13 @@ void irq_init_desc(unsigned int irq)
  * @irq:	The irq number to handle
  *
  */
-
-/*
- * STAGE 3C ONLY: per-CPU ring of the last hard and soft interrupts with
- * entry and exit time, dumped by the msm watchdog bark handler (run 11:
- * CPU0 kept interrupts off for over a second).
- */
-#include <linux/sched/clock.h>
-#define OP3_IRQ_RING	32
-struct op3_irq_rec {
-	u32 irq;	/* irq number, or 1000 + softirq vector */
-	u64 t0, t1;	/* sched_clock() at entry and exit, t1 0 = running */
-};
-struct op3_irq_ring {
-	struct op3_irq_rec r[OP3_IRQ_RING];
-	unsigned int n;
-};
-static DEFINE_PER_CPU(struct op3_irq_ring, op3_irq_ring);
-
-struct op3_irq_rec *op3_irq_begin(u32 irq)
-{
-	struct op3_irq_ring *ring = this_cpu_ptr(&op3_irq_ring);
-	struct op3_irq_rec *rec = &ring->r[ring->n++ % OP3_IRQ_RING];
-
-	rec->irq = irq;
-	rec->t1 = 0;
-	rec->t0 = sched_clock();
-	return rec;
-}
-
-void op3_irq_end(struct op3_irq_rec *rec)
-{
-	rec->t1 = sched_clock();
-}
-
-void op3_irq_ring_dump(int cpu)
-{
-	struct op3_irq_ring *ring = per_cpu_ptr(&op3_irq_ring, cpu);
-	unsigned int i, n = READ_ONCE(ring->n);
-
-	for (i = n > OP3_IRQ_RING ? n - OP3_IRQ_RING : 0; i < n; i++) {
-		struct op3_irq_rec *rec = &ring->r[i % OP3_IRQ_RING];
-		struct irq_desc *desc = rec->irq < 1000 ?
-					irq_to_desc(rec->irq) : NULL;
-
-		pr_info("op3irq cpu%d #%u irq %u hw %lu %s t0 %llu t1 %llu\n",
-			cpu, i, rec->irq,
-			desc ? desc->irq_data.hwirq : 0,
-			desc && desc->action ? desc->action->name :
-				(rec->irq >= 1000 ? "softirq" : "-"),
-			rec->t0, rec->t1);
-	}
-}
-
 int generic_handle_irq(unsigned int irq)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
-	struct op3_irq_rec *rec;
 
 	if (!desc)
 		return -EINVAL;
-	rec = op3_irq_begin(irq);
 	generic_handle_irq_desc(desc);
-	op3_irq_end(rec);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(generic_handle_irq);
