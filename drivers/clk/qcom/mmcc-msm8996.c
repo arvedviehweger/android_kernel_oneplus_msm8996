@@ -20,6 +20,9 @@
 #include <linux/of_device.h>
 #include <linux/clk-provider.h>
 #include <linux/regmap.h>
+#include <linux/pm_opp.h>
+#include <linux/of_platform.h>
+#include <linux/regulator/consumer.h>
 #include <linux/reset-controller.h>
 #include <linux/clk.h>
 
@@ -3694,6 +3697,50 @@ static int gpucc_msm8996_set_vdd_class(int gpuver)
 	return ret;
 }
 
+/*
+ * 4.4 parity (clock.c populate_clock_opp_table, gfx3d_clk_src_v2): 4.4 adds
+ * a (rate, corner ceiling uV) OPP pair per GFX level on the kgsl-3d0
+ * device. The a5xx GPMU/LM voltage table (_write_voltage_table) reads them;
+ * without them it hands 0 mV for every level to the GPMU firmware.
+ * Only OPP entries are added here, no voltage is set.
+ */
+static void gpucc_msm8996_add_gpu_opp(struct device *dev,
+				      struct clk_vdd_class *vdd)
+{
+	struct clk_init_data *clk_data = &gfx3d_clk_src_init_data;
+	struct device_node *np;
+	struct platform_device *gpu;
+	int level, corner, uv, ret;
+
+	np = of_find_compatible_node(NULL, NULL, "qcom,kgsl-3d0");
+	if (!np)
+		return;
+	gpu = of_find_device_by_node(np);
+	of_node_put(np);
+	if (!gpu) {
+		dev_err(dev, "kgsl-3d0 device not found, no GPU OPP table\n");
+		return;
+	}
+
+	for (level = 1; level < clk_data->num_rate_max; level++) {
+		unsigned long rate = clk_data->rate_max[level];
+
+		if (!rate)
+			continue;
+		corner = vdd->vdd_uv[vdd->num_regulators * level];
+		uv = regulator_list_corner_voltage(vdd->regulator[0], corner);
+		if (uv <= 0) {
+			dev_err(dev, "no uV for GFX corner %d (%lu Hz): %d\n",
+				corner, rate, uv);
+			continue;
+		}
+		ret = dev_pm_opp_add(&gpu->dev, rate, uv);
+		dev_info(dev, "set OPP pair(%lu Hz: %d uV) on %s%s\n", rate, uv,
+			 dev_name(&gpu->dev), ret ? " FAILED" : "");
+	}
+	put_device(&gpu->dev);
+}
+
 static int gpucc_msm8996_probe(struct platform_device *pdev)
 {
 	void __iomem *base;
@@ -3746,6 +3793,7 @@ static int gpucc_msm8996_probe(struct platform_device *pdev)
 	if (gpu_version == GPUCC_MSM8996_PRO) {
 		vdd_gfx_pro.regulator[0] = vdd_gfx.regulator[0];
 		vdd_gfx_pro.regulator[1] = vdd_gpu_mx.regulator[0];
+		gpucc_msm8996_add_gpu_opp(dev, &vdd_gfx_pro);
 	}
 
 	ret = qcom_cc_really_probe(pdev, &gpucc_msm8996_desc, regmap);
