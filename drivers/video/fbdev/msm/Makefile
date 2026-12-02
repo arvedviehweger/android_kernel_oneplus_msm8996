@@ -71,3 +71,13 @@ obj-$(CONFIG_FB_MSM_MDSS) += mdss_fb.o mdss_util.o
 ifeq ($(CONFIG_FB_MSM_MDSS),y)
     obj-$(CONFIG_COMPAT) += mdss_compat_utils.o
 endif
+
+# STAGE 3C ONLY (run 11 B3): pr_debug on for the display bring-up path
+CFLAGS_mdss_mdp.o := -DDEBUG
+CFLAGS_mdss_mdp_splash_logo.o := -DDEBUG
+CFLAGS_mdss_smmu.o := -DDEBUG
+CFLAGS_mdss_dsi.o := -DDEBUG
+CFLAGS_mdss_dsi_panel.o := -DDEBUG
+CFLAGS_mdss_fb.o := -DDEBUG
+CFLAGS_mdss_mdp_intf_cmd.o := -DDEBUG
+CFLAGS_mdss_util.o := -DDEBUG

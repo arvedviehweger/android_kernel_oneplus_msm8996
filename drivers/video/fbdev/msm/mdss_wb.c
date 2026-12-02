@@ -141,6 +141,8 @@ static int mdss_wb_probe(struct platform_device *pdev)
 	struct mdss_util_intf *util;
 	int rc = 0;
 
+	MDSS_OP3_HOLD();
+
 	if (!pdev->dev.of_node)
 		return -ENODEV;
 

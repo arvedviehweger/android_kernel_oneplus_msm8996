@@ -1360,6 +1360,8 @@ static int mdss_fb_probe(struct platform_device *pdev)
 	struct mdss_overlay_private *mdp5_data = NULL;
 	int rc;
 
+	MDSS_OP3_HOLD();
+
 	if (fbi_list_index >= MAX_FBI_LIST)
 		return -ENOMEM;
 

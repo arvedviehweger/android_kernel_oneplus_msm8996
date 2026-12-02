@@ -2827,6 +2827,8 @@ static int mdss_rotator_probe(struct platform_device *pdev)
 {
 	int ret;
 
+	MDSS_OP3_HOLD();
+
 	rot_mgr = devm_kzalloc(&pdev->dev, sizeof(struct mdss_rot_mgr),
 		GFP_KERNEL);
 	if (!rot_mgr) {

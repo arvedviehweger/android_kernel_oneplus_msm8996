@@ -579,6 +579,19 @@ struct mdss_hw {
 };
 
 struct irq_info *mdss_intr_line(void);
+
+/*
+ * STAGE 3C ONLY (run 11 B3): hold every MDSS probe until userspace clears
+ * /sys/module/mdss_mdp/parameters/op3_hold and triggers the probe, so the
+ * kernel log can be streamed over adb while the display driver starts.
+ */
+extern bool mdss_op3_hold;
+#define MDSS_OP3_HOLD() do { \
+	if (READ_ONCE(mdss_op3_hold)) { \
+		pr_info("%s: held (mdss_mdp.op3_hold)\n", __func__); \
+		return -EPROBE_DEFER; \
+	} \
+} while (0)
 void mdss_bus_bandwidth_ctrl(int enable);
 int mdss_iommu_ctrl(int enable);
 int mdss_bus_scale_set_quota(int client, u64 ab_quota, u64 ib_quota);
