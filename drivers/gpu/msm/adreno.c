@@ -667,51 +667,6 @@ static irqreturn_t adreno_irq_handler(struct kgsl_device *device)
 	adreno_readreg(adreno_dev, ADRENO_REG_RBBM_INT_0_STATUS, &status);
 
 	/*
-	 * STAGE 3C ONLY: run 11 B6 died in a kgsl-3d0 interrupt storm
-	 * (about 185000/s on CPU0). Count the status bits, report them, and
-	 * mask a bit at the GPU that fires more than 50000 times within a
-	 * second (what a5xx_cp_callback does for CACHE_FLUSH_TS storms).
-	 */
-	{
-		static unsigned long op3_win;
-		static unsigned int op3_n, op3_zero, op3_bits[32];
-		unsigned int b;
-
-		if (time_after(jiffies, op3_win + HZ)) {
-			if (op3_n > 1000) {
-				pr_info("op3kgsl: %u irqs/s, status 0: %u, mask %08x\n",
-					op3_n, op3_zero, irq_params->mask);
-				for (b = 0; b < 32; b++)
-					if (op3_bits[b])
-						pr_info("op3kgsl:   bit %u: %u\n",
-							b, op3_bits[b]);
-			}
-			op3_win = jiffies;
-			op3_n = op3_zero = 0;
-			memset(op3_bits, 0, sizeof(op3_bits));
-		}
-		op3_n++;
-		if (!status)
-			op3_zero++;
-		for (b = 0; b < 32; b++) {
-			if (!(status & BIT(b)))
-				continue;
-			if (++op3_bits[b] == 50000 &&
-			    (irq_params->mask & BIT(b))) {
-				irq_params->mask &= ~BIT(b);
-				adreno_writereg(adreno_dev,
-					ADRENO_REG_RBBM_INT_0_MASK,
-					irq_params->mask);
-				pr_err("op3kgsl: storm on bit %u (status %08x), masked, mask now %08x\n",
-				       b, status, irq_params->mask);
-			}
-		}
-		if (op3_n == 200000)
-			pr_err("op3kgsl: 200000 irqs within a second, status %08x mask %08x\n",
-			       status, irq_params->mask);
-	}
-
-	/*
 	 * Clear all the interrupt bits but ADRENO_INT_RBBM_AHB_ERROR. Because
 	 * even if we clear it here, it will stay high until it is cleared
 	 * in its respective handler. Otherwise, the interrupt handler will
