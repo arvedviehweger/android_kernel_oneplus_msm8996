@@ -949,9 +949,12 @@ static int mdss_mdp_put_img(struct mdss_mdp_img_data *data, bool rotator,
 			data->mapped = false;
 		}
 		if (!data->skip_detach) {
-			dma_buf_unmap_attachment(data->srcp_attachment,
-				data->srcp_table,
-				mdss_smmu_dma_data_direction(dir));
+			/* table is mapped lazily in mdss_mdp_map_buffer() */
+			if (data->srcp_table)
+				dma_buf_unmap_attachment(data->srcp_attachment,
+					data->srcp_table,
+					mdss_smmu_dma_data_direction(dir));
+			data->srcp_table = NULL;
 			dma_buf_detach(data->srcp_dma_buf,
 					data->srcp_attachment);
 			dma_buf_put(data->srcp_dma_buf);
@@ -1034,13 +1037,19 @@ static int mdss_mdp_get_img(struct msmfb_data *img,
 			data->srcp_attachment->dma_map_attrs |=
 					DMA_ATTR_DELAYED_UNMAP;
 
-			data->srcp_table =
-				dma_buf_map_attachment(data->srcp_attachment,
-				mdss_smmu_dma_data_direction(dir));
-			if (IS_ERR(data->srcp_table)) {
-				ret = PTR_ERR(data->srcp_table);
-				goto err_detach;
-			}
+			/*
+			 * Do not map the attachment here. 4.14 ION maps the
+			 * sg table into the attached device inside
+			 * dma_buf_map_attachment() (4.4 ION only duplicated
+			 * the table and the smmu mapping was done later in
+			 * mdss_smmu_map_dma_buf()). During continuous splash
+			 * handoff the smmu context bank is not attached yet,
+			 * so mapping here would go through swiotlb and, with
+			 * DMA_ATTR_DELAYED_UNMAP, cache that non-smmu mapping
+			 * for the buffer. Map in mdss_mdp_map_buffer() once
+			 * the smmu is attached, as 4.4 did.
+			 */
+			data->srcp_table = NULL;
 
 			data->addr = 0;
 			data->len = 0;
@@ -1138,6 +1147,24 @@ static int mdss_mdp_map_buffer(struct mdss_mdp_img_data *data, bool rotator,
 		return 0;
 
 	if (!IS_ERR_OR_NULL(data->srcp_dma_buf)) {
+		if (!data->srcp_table) {
+			/* deferred from mdss_mdp_get_img() */
+			if (!mdss_res->mdss_util->iommu_attached()) {
+				pr_err("smmu not attached, cannot map buffer\n");
+				ret = -EPERM;
+				goto err_put;
+			}
+			table = dma_buf_map_attachment(data->srcp_attachment,
+					mdss_smmu_dma_data_direction(dir));
+			if (IS_ERR_OR_NULL(table)) {
+				ret = table ? PTR_ERR(table) : -ENOMEM;
+				pr_err("dma buf map attachment failed: %d\n",
+					ret);
+				goto err_put;
+			}
+			data->srcp_table = table;
+		}
+
 		if (mdss_res->mdss_util->iommu_attached() &&
 			(mdss_mdp_is_map_needed(mdata, data))) {
 			domain = mdss_smmu_get_domain_type(data->flags,
@@ -1185,8 +1212,12 @@ static int mdss_mdp_map_buffer(struct mdss_mdp_img_data *data, bool rotator,
 err_unmap:
 	dma_buf_unmap_attachment(data->srcp_attachment, data->srcp_table,
 		mdss_smmu_dma_data_direction(dir));
+err_put:
+	data->srcp_table = NULL;
+	data->mapped = false;
 	dma_buf_detach(data->srcp_dma_buf, data->srcp_attachment);
 	dma_buf_put(data->srcp_dma_buf);
+	data->srcp_dma_buf = NULL;
 	return ret;
 }
 
