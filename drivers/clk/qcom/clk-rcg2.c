@@ -1447,6 +1447,98 @@ const struct clk_ops clk_gfx3d_ops = {
 };
 EXPORT_SYMBOL_GPL(clk_gfx3d_ops);
 
+/*
+ * msm8996pro (821) GFX3D source, after the 4.4 gfx3d_clk_src_v2 mux_div:
+ * - the RCG does not divide (CFG HID 0, 4.4 reads back CFG_RCGR 0x300) and
+ *   only switches between mmpll2 (index 3) and mmpll8 (index 4);
+ * - every rate change moves to the other PLL, so the PLL being reprogrammed
+ *   is never the one the RCG runs on (4.4 refuses to reconfigure a prepared
+ *   mmpll2/mmpll8: no_prepared_reconfig);
+ * - mmpll9 (624/652.8 MHz) is not used here; the caller limits the rate;
+ * - enable/disable set and clear ROOT_EN like 4.4 force_enable_md.
+ */
+static int clk_gfx3d_pingpong_determine_rate(struct clk_hw *hw,
+					     struct clk_rate_request *req)
+{
+	struct clk_rate_request parent_req = { };
+	struct clk_hw *p2, *p8, *xo;
+	int ret;
+
+	if (req->max_rate && req->rate > req->max_rate)
+		req->rate = req->max_rate;
+	if (req->rate < req->min_rate)
+		req->rate = req->min_rate;
+
+	xo = clk_hw_get_parent_by_index(hw, 0);
+	if (xo && req->rate == clk_hw_get_rate(xo)) {
+		req->best_parent_hw = xo;
+		req->best_parent_rate = req->rate;
+		return 0;
+	}
+
+	p2 = clk_hw_get_parent_by_index(hw, 3);
+	p8 = clk_hw_get_parent_by_index(hw, 4);
+	if (!p2 || !p8)
+		return -EINVAL;
+
+	req->best_parent_hw = (req->best_parent_hw == p8) ? p2 : p8;
+
+	parent_req.rate = req->rate;
+	parent_req.max_rate = ULONG_MAX;
+	ret = __clk_determine_rate(req->best_parent_hw, &parent_req);
+	if (ret)
+		return ret;
+
+	req->rate = req->best_parent_rate = parent_req.rate;
+
+	return 0;
+}
+
+static int clk_gfx3d_pingpong_set_rate_and_parent(struct clk_hw *hw,
+		unsigned long rate, unsigned long parent_rate, u8 index)
+{
+	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
+	u32 mask = CFG_SRC_SEL_MASK | (BIT(rcg->hid_width) - 1);
+	u32 cfg = rcg->parent_map[index].cfg << CFG_SRC_SEL_SHIFT;
+	u32 old_cfg;
+	int ret;
+
+	regmap_read(rcg->clkr.regmap, rcg->cmd_rcgr + CFG_REG, &old_cfg);
+
+	/* source select and divider only, as 4.4 rcg_set_src_div() */
+	ret = regmap_update_bits(rcg->clkr.regmap, rcg->cmd_rcgr + CFG_REG,
+				 mask, cfg);
+	if (ret)
+		return ret;
+
+	return update_config(rcg, old_cfg);
+}
+
+static int clk_gfx3d_pingpong_enable(struct clk_hw *hw)
+{
+	return clk_rcg2_set_force_enable(hw);
+}
+
+static void clk_gfx3d_pingpong_disable(struct clk_hw *hw)
+{
+	clk_rcg2_clear_force_enable(hw);
+}
+
+const struct clk_ops clk_gfx3d_pingpong_ops = {
+	.is_enabled = clk_rcg2_is_enabled,
+	.enable = clk_gfx3d_pingpong_enable,
+	.disable = clk_gfx3d_pingpong_disable,
+	.get_parent = clk_rcg2_get_parent,
+	.set_parent = clk_rcg2_set_parent,
+	.recalc_rate = clk_rcg2_recalc_rate,
+	.set_rate = clk_gfx3d_set_rate,
+	.set_rate_and_parent = clk_gfx3d_pingpong_set_rate_and_parent,
+	.determine_rate = clk_gfx3d_pingpong_determine_rate,
+	.list_registers = clk_rcg2_list_registers,
+	.bus_vote = clk_debug_bus_vote,
+};
+EXPORT_SYMBOL_GPL(clk_gfx3d_pingpong_ops);
+
 static int clk_esc_determine_rate(struct clk_hw *hw,
 				    struct clk_rate_request *req)
 {
