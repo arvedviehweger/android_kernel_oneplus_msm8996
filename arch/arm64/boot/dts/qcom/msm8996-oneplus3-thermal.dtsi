@@ -310,4 +310,280 @@
 			};
 		};
 	};
+
+	/*
+	 * Throttling (thermal Design A, docs/thermal-parity-3t.md Z2-Z5).
+	 * 4.4 throttles through msm_thermal/KTM and thermal-engine; 4.14 has
+	 * neither, so without these zones only the 115 C power-off is left
+	 * (B16 reached it with the performance governor).
+	 *
+	 * Z2: CPU sensors (4.4 KTM): all CPUs stepped down from 90 C, the CPU
+	 * of the sensor isolated at 105 C (4.4 hotplug). Sensor 11 (CPU3) at
+	 * 75 C, armed like that on 4.4.
+	 */
+
+	op3-cpu0-step {	/* tsens0 4 = CPU0 */
+		polling-delay-passive = <250>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 4>;
+		thermal-governor = "step_wise";
+		trips {
+			op3_c0_thr: op3-c0-thr {
+				temperature = <90000>;
+				hysteresis = <5000>;
+				type = "passive";
+			};
+			op3_c0_iso: op3-c0-iso {
+				temperature = <105000>;
+				hysteresis = <5000>;
+				type = "passive";
+			};
+		};
+		cooling-maps {
+			op3_c0_thr_cdev0 {
+				trip = <&op3_c0_thr>;
+				cooling-device = <&CPU0 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c0_thr_cdev1 {
+				trip = <&op3_c0_thr>;
+				cooling-device = <&CPU1 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c0_thr_cdev2 {
+				trip = <&op3_c0_thr>;
+				cooling-device = <&CPU2 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c0_thr_cdev3 {
+				trip = <&op3_c0_thr>;
+				cooling-device = <&CPU3 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c0_iso_cdev {
+				trip = <&op3_c0_iso>;
+				cooling-device = <&CPU0 THERMAL_MAX_LIMIT
+						THERMAL_MAX_LIMIT>;
+			};
+		};
+	};
+
+	op3-cpu1-step {	/* tsens0 6 = CPU1 */
+		polling-delay-passive = <250>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 6>;
+		thermal-governor = "step_wise";
+		trips {
+			op3_c1_thr: op3-c1-thr {
+				temperature = <90000>;
+				hysteresis = <5000>;
+				type = "passive";
+			};
+			op3_c1_iso: op3-c1-iso {
+				temperature = <105000>;
+				hysteresis = <5000>;
+				type = "passive";
+			};
+		};
+		cooling-maps {
+			op3_c1_thr_cdev0 {
+				trip = <&op3_c1_thr>;
+				cooling-device = <&CPU0 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c1_thr_cdev1 {
+				trip = <&op3_c1_thr>;
+				cooling-device = <&CPU1 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c1_thr_cdev2 {
+				trip = <&op3_c1_thr>;
+				cooling-device = <&CPU2 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c1_thr_cdev3 {
+				trip = <&op3_c1_thr>;
+				cooling-device = <&CPU3 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c1_iso_cdev {
+				trip = <&op3_c1_iso>;
+				cooling-device = <&CPU1 THERMAL_MAX_LIMIT
+						THERMAL_MAX_LIMIT>;
+			};
+		};
+	};
+
+	op3-cpu2-step {	/* tsens0 9 = CPU2 */
+		polling-delay-passive = <250>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 9>;
+		thermal-governor = "step_wise";
+		trips {
+			op3_c2_thr: op3-c2-thr {
+				temperature = <90000>;
+				hysteresis = <5000>;
+				type = "passive";
+			};
+			op3_c2_iso: op3-c2-iso {
+				temperature = <105000>;
+				hysteresis = <5000>;
+				type = "passive";
+			};
+		};
+		cooling-maps {
+			op3_c2_thr_cdev0 {
+				trip = <&op3_c2_thr>;
+				cooling-device = <&CPU0 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c2_thr_cdev1 {
+				trip = <&op3_c2_thr>;
+				cooling-device = <&CPU1 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c2_thr_cdev2 {
+				trip = <&op3_c2_thr>;
+				cooling-device = <&CPU2 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c2_thr_cdev3 {
+				trip = <&op3_c2_thr>;
+				cooling-device = <&CPU3 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c2_iso_cdev {
+				trip = <&op3_c2_iso>;
+				cooling-device = <&CPU2 THERMAL_MAX_LIMIT
+						THERMAL_MAX_LIMIT>;
+			};
+		};
+	};
+
+	op3-cpu3-step {	/* tsens0 11 = CPU3, 75 C as on 4.4 */
+		polling-delay-passive = <250>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens0 11>;
+		thermal-governor = "step_wise";
+		trips {
+			op3_c3_thr: op3-c3-thr {
+				temperature = <75000>;
+				hysteresis = <5000>;
+				type = "passive";
+			};
+			op3_c3_iso: op3-c3-iso {
+				temperature = <105000>;
+				hysteresis = <5000>;
+				type = "passive";
+			};
+		};
+		cooling-maps {
+			op3_c3_thr_cdev0 {
+				trip = <&op3_c3_thr>;
+				cooling-device = <&CPU0 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c3_thr_cdev1 {
+				trip = <&op3_c3_thr>;
+				cooling-device = <&CPU1 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c3_thr_cdev2 {
+				trip = <&op3_c3_thr>;
+				cooling-device = <&CPU2 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c3_thr_cdev3 {
+				trip = <&op3_c3_thr>;
+				cooling-device = <&CPU3 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_c3_iso_cdev {
+				trip = <&op3_c3_iso>;
+				cooling-device = <&CPU3 THERMAL_MAX_LIMIT
+						THERMAL_MAX_LIMIT>;
+			};
+		};
+	};
+
+	/* Z3: pop memory sensor as on 4.4 (tsens0 1, not 2) */
+	pop-mem-step {
+		thermal-sensors = <&tsens0 1>;
+	};
+
+	/* Z4: GPU (tsens1 7 = 4.4 tsens_tz_sensor15) throttled from 95 C */
+	/delete-node/ gpu0-usr;
+
+	op3-gpu-step {
+		polling-delay-passive = <250>;
+		polling-delay = <0>;
+		thermal-sensors = <&tsens1 7>;
+		thermal-governor = "step_wise";
+		trips {
+			op3_gpu_thr: op3-gpu-thr {
+				temperature = <95000>;
+				hysteresis = <5000>;
+				type = "passive";
+			};
+		};
+		cooling-maps {
+			op3_gpu_cdev {
+				trip = <&op3_gpu_thr>;
+				cooling-device = <&msm_gpu THERMAL_NO_LIMIT
+						THERMAL_NO_LIMIT>;
+			};
+		};
+	};
+
+	/*
+	 * Z5: skin on emmc_therm (VADC 0x74) like thermal-engine.conf:
+	 * SKIN-CRITICAL 56 C caps CPUs and GPU, SKIN_SHUTDOWN 60 C. The
+	 * 47-54 C "floors" of thermal-engine are performance floors, not
+	 * limits, so they have no counterpart here.
+	 */
+	op3-skin {
+		polling-delay-passive = <1000>;
+		polling-delay = <1000>;
+		thermal-sensors = <&pm8994_adc_tm 0x74>;
+		thermal-governor = "step_wise";
+		trips {
+			op3_skin_thr: op3-skin-thr {
+				temperature = <56000>;
+				hysteresis = <1000>;
+				type = "passive";
+			};
+			op3-skin-crit {
+				temperature = <60000>;
+				hysteresis = <1000>;
+				type = "critical";
+			};
+		};
+		cooling-maps {
+			op3_skin_cdev0 {
+				trip = <&op3_skin_thr>;
+				cooling-device = <&CPU0 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_skin_cdev1 {
+				trip = <&op3_skin_thr>;
+				cooling-device = <&CPU1 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_skin_cdev2 {
+				trip = <&op3_skin_thr>;
+				cooling-device = <&CPU2 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_skin_cdev3 {
+				trip = <&op3_skin_thr>;
+				cooling-device = <&CPU3 THERMAL_NO_LIMIT
+						(THERMAL_MAX_LIMIT-1)>;
+			};
+			op3_skin_gpu {
+				trip = <&op3_skin_thr>;
+				cooling-device = <&msm_gpu THERMAL_NO_LIMIT
+						THERMAL_NO_LIMIT>;
+			};
+		};
+	};
 };
