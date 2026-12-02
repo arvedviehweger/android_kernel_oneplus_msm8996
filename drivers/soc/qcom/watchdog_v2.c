@@ -35,6 +35,8 @@
 #include <linux/sched/clock.h>
 #include <linux/cpumask.h>
 #include <uapi/linux/sched/types.h>
+#include <linux/sched/debug.h>
+#include <asm/irq_regs.h>
 
 #define MODULE_NAME "msm_watchdog"
 #define WDT0_ACCSCSSNBARK_INT 0
@@ -536,6 +538,25 @@ static irqreturn_t wdog_bark_handler(int irq, void *dev_id)
 			(unsigned long) wdog_dd->last_pet, nanosec_rem / 1000);
 	if (wdog_dd->do_ipi_ping)
 		dump_cpu_alive_mask(wdog_dd);
+	{
+		/* STAGE 3C ONLY: where the pet got stuck, and what this CPU ran */
+		struct pt_regs *regs = get_irq_regs();
+		int cpu;
+
+		pr_info("wdog: timer_fired %llu thread_start %llu expired %d user_pet_complete %d pet_timer pending %d expires %lu jiffies %lu\n",
+			wdog_dd->timer_fired, wdog_dd->thread_start,
+			wdog_dd->timer_expired, wdog_dd->user_pet_complete,
+			timer_pending(&wdog_dd->pet_timer),
+			wdog_dd->pet_timer.expires, jiffies);
+		for_each_possible_cpu(cpu)
+			pr_info("wdog: cpu%d ping_start %llu ping_end %llu idle_pc %d\n",
+				cpu, wdog_dd->ping_start[cpu],
+				wdog_dd->ping_end[cpu], cpu_idle_pc_state[cpu]);
+		if (wdog_dd->watchdog_task)
+			sched_show_task(wdog_dd->watchdog_task);
+		if (regs)
+			show_regs(regs);
+	}
 	//msm_trigger_wdog_bite();
 	panic("Failed to cause a watchdog bite! - Falling back to kernel panic!");
 	return IRQ_HANDLED;
