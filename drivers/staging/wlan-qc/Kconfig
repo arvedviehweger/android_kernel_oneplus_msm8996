@@ -9,6 +9,16 @@ config QCA_CLD_WLAN
 
 if QCA_CLD_WLAN != n
 
+config QCA_CLD_WLAN_NO_IPA_OFFLOAD
+	bool "Build qcacld-3.0 without IPA offload"
+	default n
+	help
+	  Do not build the IPA (uC/WDI) data path offload, even when the
+	  kernel has CONFIG_IPA. The host then handles all WLAN data
+	  itself. Needed while the IPA driver does not come up, because
+	  qcacld-3.0 fails its start when it cannot create the IPA RM
+	  resources.
+
 config QCACLD_WLAN_LFR3
 	bool "Enable the WLAN Legacy Fast Roaming feature Version 3"
 	default n

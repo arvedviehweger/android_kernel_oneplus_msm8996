@@ -478,11 +478,13 @@ endif
 CONFIG_ATH_PCIE_ACCESS_DEBUG := n
 
 #Enable IPA offload
+ifneq ($(CONFIG_QCA_CLD_WLAN_NO_IPA_OFFLOAD), y)
 ifeq ($(CONFIG_IPA), y)
 CONFIG_IPA_OFFLOAD := y
 endif
 ifeq ($(CONFIG_IPA3), y)
 CONFIG_IPA_OFFLOAD := y
+endif
 endif
 
 #Flag to enable SMMU S1 support
