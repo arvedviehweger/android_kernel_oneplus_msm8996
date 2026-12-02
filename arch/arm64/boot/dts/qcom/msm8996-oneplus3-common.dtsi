@@ -1645,17 +1645,14 @@
 /*
  * STAGE 3B ONLY: nothing that LineageOS userspace would power up and that
  * has not been compared with 4.4 yet: camera sensors/actuator/OIS/EEPROM
- * (CCI), the camera flash and the PMI8994 flash/torch LEDs, the TFA9890
- * speaker amplifier (the sound card then does not register).
+ * (CCI), the camera flash and the PMI8994 flash/torch LEDs. The TFA9890
+ * node matches 4.4 (15801/msm8996-mtp.dtsi) and its driver keeps the MTP
+ * guard, so it is enabled again: the sound card needs it as a codec.
  */
 &cci {
 	status = "disabled";
 };
 
 &flash_led {
-	status = "disabled";
-};
-
-&tfa9890_amp {
 	status = "disabled";
 };
