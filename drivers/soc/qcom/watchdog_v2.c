@@ -37,8 +37,6 @@
 #include <uapi/linux/sched/types.h>
 #include <linux/sched/debug.h>
 #include <asm/irq_regs.h>
-#include <linux/irqdesc.h>
-#include <linux/kernel_stat.h>
 
 #define MODULE_NAME "msm_watchdog"
 #define WDT0_ACCSCSSNBARK_INT 0
@@ -554,19 +552,6 @@ static irqreturn_t wdog_bark_handler(int irq, void *dev_id)
 			pr_info("wdog: cpu%d ping_start %llu ping_end %llu idle_pc %d\n",
 				cpu, wdog_dd->ping_start[cpu],
 				wdog_dd->ping_end[cpu], cpu_idle_pc_state[cpu]);
-		for (cpu = 0; cpu < nr_irqs; cpu++) {
-			struct irq_desc *desc = irq_to_desc(cpu);
-			unsigned int c0;
-
-			if (!desc)
-				continue;
-			c0 = kstat_irqs_cpu(cpu, 0);
-			if (c0 > 50000)
-				pr_info("wdog: irq %d hwirq %lu %s cpu0 %u\n", cpu,
-					desc->irq_data.hwirq,
-					desc->action ? desc->action->name : "-",
-					c0);
-		}
 		if (wdog_dd->watchdog_task)
 			sched_show_task(wdog_dd->watchdog_task);
 		if (regs)
