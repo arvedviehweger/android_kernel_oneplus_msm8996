@@ -852,8 +852,6 @@ static void mdss_dsi_panel_switch_mode(struct mdss_panel_data *pdata,
 		mdss_dsi_panel_dsc_pps_send(ctrl_pdata, &pdata->panel_info);
 }
 
-static void op3_dcs_report(struct mdss_dsi_ctrl_pdata *ctrl, const char *when);
-
 static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 							u32 bl_level)
 {
@@ -898,9 +896,7 @@ static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 		break;
 	case BL_DCS_CMD:
 		if (!mdss_dsi_sync_wait_enable(ctrl_pdata)) {
-			pr_info("op3dcs: backlight 0x51 level %u\n", bl_level);
 			mdss_dsi_panel_bklt_dcs(ctrl_pdata, bl_level);
-			op3_dcs_report(ctrl_pdata, "after bl");
 			break;
 		}
 		/*
@@ -926,36 +922,6 @@ static void mdss_dsi_panel_bl_ctrl(struct mdss_panel_data *pdata,
 		pr_err("%s: Unknown bl_ctrl configuration\n",
 			__func__);
 		break;
-	}
-}
-
-/*
- * STAGE 3C ONLY: read back panel state (DCS 0x0A power mode, 0x52
- * brightness) to see whether the panel took the on-commands and the
- * backlight. Reads only; clocks voted through CMD_CLK_CTRL.
- */
-static void op3_dcs_report(struct mdss_dsi_ctrl_pdata *ctrl, const char *when)
-{
-	static char rcmd[2] = {0x0a, 0x00};
-	static struct dsi_cmd_desc rdesc = {
-		{DTYPE_DCS_READ, 1, 0, 1, 5, sizeof(rcmd)}, rcmd };
-	const char regs[] = {0x0a, 0x0e, 0x52};
-	char rbuf[4];
-	int i, rc;
-	struct dcs_cmd_req req;
-
-	for (i = 0; i < ARRAY_SIZE(regs); i++) {
-		rcmd[0] = regs[i];
-		memset(rbuf, 0, sizeof(rbuf));
-		memset(&req, 0, sizeof(req));
-		req.cmds = &rdesc;
-		req.cmds_cnt = 1;
-		req.flags = CMD_REQ_RX | CMD_REQ_COMMIT | CMD_CLK_CTRL;
-		req.rlen = 1;
-		req.rbuf = rbuf;
-		rc = mdss_dsi_cmdlist_put(ctrl, &req);
-		pr_info("op3dcs %s: reg 0x%02x = 0x%02x (rc %d)\n", when,
-			regs[i], rbuf[0], rc);
 	}
 }
 
@@ -1007,7 +973,6 @@ static int mdss_dsi_panel_on(struct mdss_panel_data *pdata)
 		pdata->event_handler(pdata, MDSS_EVENT_UPDATE_LIVEDISPLAY,
 				(void *)(unsigned long) MODE_UPDATE_ALL);
 
-	op3_dcs_report(ctrl, "panel on");
 end:
 	pr_debug("%s:-\n", __func__);
 	return ret;
