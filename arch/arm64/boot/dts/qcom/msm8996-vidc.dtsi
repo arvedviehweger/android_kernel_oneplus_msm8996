@@ -157,7 +157,7 @@
 				<&venus_smmu 0x2d>,
 				<&venus_smmu 0x31>;
 			buffer-types = <0xfff>;
-			virtual-addr-pool = <0x70800000 0x8F800000>;
+			virtual-addr-pool = <0x70800000 0x6f800000>;
 		};
 
 		firmware_cb {
