@@ -1152,7 +1152,13 @@ static int clk_disable_unused(void)
 
 	if (clk_ignore_unused) {
 		pr_warn("clk: Not disabling unused clocks\n");
-		return 0;
+		/*
+		 * Still drop the boot-time max votes on the vdd classes, as
+		 * 4.4 clock_late_init does. Without this every rail with a
+		 * clock vdd class (CX, MX, GFX, APC) stays at its top corner.
+		 */
+		clk_prepare_lock();
+		goto unvote;
 	}
 
 	clk_prepare_lock();
@@ -1169,6 +1175,7 @@ static int clk_disable_unused(void)
 	hlist_for_each_entry(core, &clk_orphan_list, child_node)
 		clk_unprepare_unused_subtree(core);
 
+unvote:
 	mutex_lock(&vdd_class_list_lock);
 	list_for_each_entry_safe(v, v_temp, &clk_handoff_vdd_list, list) {
 		clk_unvote_vdd_level(v->vdd_class,
