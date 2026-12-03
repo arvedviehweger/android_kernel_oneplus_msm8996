@@ -344,7 +344,11 @@ endif
 # Feature flags which are not (currently) configurable via Kconfig
 
 #Whether to build debug version
+ifeq ($(CONFIG_QCA_CLD_WLAN_DEBUG_LOG), y)
+BUILD_DEBUG_VERSION := y
+else
 BUILD_DEBUG_VERSION := n
+endif
 
 #Enable this flag to build driver in diag version
 BUILD_DIAG_VERSION := y
@@ -657,7 +661,9 @@ CONFIG_CHANNEL_HOPPING_ALL_BANDS := y
 endif
 
 ifneq ($(CONFIG_HIF_USB), y)
+ifneq ($(CONFIG_QCA_CLD_WLAN_DEBUG_LOG), y)
 CONFIG_WLAN_LOGGING_SOCK_SVC := y
+endif
 endif
 
 ifneq ($(TARGET_BUILD_VARIANT),user)

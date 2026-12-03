@@ -19,6 +19,17 @@ config QCA_CLD_WLAN_NO_IPA_OFFLOAD
 	  qcacld-3.0 fails its start when it cannot create the IPA RM
 	  resources.
 
+config QCA_CLD_WLAN_DEBUG_LOG
+	bool "Build qcacld-3.0 with its QDF log messages"
+	default n
+	help
+	  With CONFIG_MCL, QDF_TRACE() and with it every hdd/wma/htc/hif
+	  error message is compiled out unless WLAN_DEBUG is defined.
+	  This sets BUILD_DEBUG_VERSION, so the error, warning and info
+	  messages reach the kernel log (debug level stays out). The
+	  cnss_diag log socket service is left out, so the messages go
+	  straight to printk and its 0.5 MB log buffer is not built in.
+
 config QCACLD_WLAN_LFR3
 	bool "Enable the WLAN Legacy Fast Roaming feature Version 3"
 	default n
