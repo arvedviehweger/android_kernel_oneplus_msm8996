@@ -1549,6 +1549,11 @@ int pld_is_fw_down(struct device *dev)
 	case PLD_BUS_TYPE_SNOC:
 		ret = pld_snoc_is_fw_down(dev);
 		break;
+	case PLD_BUS_TYPE_PCIE:
+#ifdef CONFIG_CNSS2
+		ret = cnss_pci_is_device_down(dev);
+#endif
+		break;
 	default:
 		pr_err("Invalid device type %d\n", type);
 		ret = -EINVAL;
