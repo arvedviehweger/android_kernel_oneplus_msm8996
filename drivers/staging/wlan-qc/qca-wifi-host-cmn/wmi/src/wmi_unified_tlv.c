@@ -25,6 +25,23 @@
 #include <wlan_defs.h>
 #include <wlan_cmn.h>
 #include <htc_services.h>
+
+static unsigned int rome_legacy_mask = WMI_ROME_SKIP_ADAPT_DWELL |
+				       WMI_ROME_SKIP_VDEV_HT_VHT_IE |
+				       WMI_ROME_SKIP_DEFAULT_SCAN_IE |
+				       WMI_ROME_SKIP_ACTION_OUI |
+				       WMI_ROME_SKIP_SCAN_EXT;
+
+bool wmi_rome_legacy_skip(struct wmi_unified *wmi_handle, uint32_t bit)
+{
+	if (!(rome_legacy_mask & bit))
+		return false;
+	if (!wmi_handle || !wmi_handle->soc ||
+	    wmi_handle->soc->wmi_ext_service_bitmap)
+		return false;
+	WMI_LOGI("legacy ROME: skip 0x%x", bit);
+	return true;
+}
 #ifdef FEATURE_WLAN_APF
 #include "wmi_unified_apf_tlv.h"
 #endif
@@ -2895,6 +2912,8 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	cmd->scan_priority = params->scan_priority;
 
 	copy_scan_event_cntrl_flags(cmd, params);
+	if (wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_ADAPT_DWELL))
+		cmd->scan_ctrl_flags &= ~WMI_SCAN_DWELL_MODE_MASK;
 
 	cmd->dwell_time_active = params->dwell_time_active;
 	cmd->dwell_time_active_2g = params->dwell_time_active_2g;
@@ -2913,6 +2932,10 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	cmd->ie_len = params->extraie.len;
 	cmd->n_probes = params->n_probes;
 	cmd->scan_ctrl_flags_ext = params->scan_ctrl_flags_ext;
+	if (wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_SCAN_EXT)) {
+		cmd->scan_ctrl_flags_ext = 0;
+		cmd->dwell_time_active_2g = 0;
+	}
 
 	if (params->scan_random.randomize)
 		wmi_copy_scan_random_mac(params->scan_random.mac_addr,
@@ -7081,6 +7104,9 @@ QDF_STATUS send_adapt_dwelltime_params_cmd_tlv(wmi_unified_t wmi_handle,
 	int32_t err;
 	int len;
 
+	if (wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_ADAPT_DWELL))
+		return QDF_STATUS_SUCCESS;
+
 	len = sizeof(wmi_scan_adaptive_dwell_config_fixed_param);
 	len += WMI_TLV_HDR_SIZE; /* TLV for ext_thresholds*/
 	len += sizeof(wmi_scan_adaptive_dwell_parameters_tlv);
@@ -10799,6 +10825,15 @@ static QDF_STATUS send_process_set_ie_info_cmd_tlv(wmi_unified_t wmi_handle,
 	uint32_t len, ie_len_aligned;
 	QDF_STATUS ret;
 
+
+	/* 4.4 qcacld-2.0 only ever sent the ext cap IE (127) here */
+	if ((ie_info->ie_id == 45 || ie_info->ie_id == 191) &&
+	    wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_VDEV_HT_VHT_IE))
+		return QDF_STATUS_SUCCESS;
+	/* DEFAULT_SCAN_IE_ID */
+	if (ie_info->ie_id == 256 &&
+	    wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_DEFAULT_SCAN_IE))
+		return QDF_STATUS_SUCCESS;
 
 	ie_len_aligned = roundup(ie_info->length, sizeof(uint32_t));
 	/* Allocate memory for the WMI command */

@@ -1956,6 +1956,19 @@ void wmi_non_tlv_attach(wmi_unified_t wmi_handle);
 
 #ifdef FEATURE_WLAN_EXTSCAN
 void wmi_extscan_attach_tlv(struct wmi_unified *wmi_handle);
+
+/*
+ * Legacy ROME (QCA6174) firmware gates. The 2016 ROME firmware has no
+ * WMI_SERVICE_READY_EXT (no ext service bitmap) and asserts on the first
+ * foreign scan channel with what qcacld-3.0 sends there. qcacld-2.0 on 4.4
+ * never sent these, so they are skipped for such targets.
+ */
+#define WMI_ROME_SKIP_ADAPT_DWELL	0x01 /* adaptive dwell cfg + scan mode */
+#define WMI_ROME_SKIP_VDEV_HT_VHT_IE	0x02 /* VDEV_SET_IE 45/191 per band */
+#define WMI_ROME_SKIP_DEFAULT_SCAN_IE	0x04 /* VDEV_SET_IE 256 */
+#define WMI_ROME_SKIP_ACTION_OUI	0x08 /* PDEV_CONFIG_VENDOR_OUI_ACTION */
+#define WMI_ROME_SKIP_SCAN_EXT		0x10 /* scan_ctrl_flags_ext, 2g dwell */
+bool wmi_rome_legacy_skip(struct wmi_unified *wmi_handle, uint32_t bit);
 #else
 static inline void wmi_extscan_attach_tlv(struct wmi_unified *wmi_handle)
 {

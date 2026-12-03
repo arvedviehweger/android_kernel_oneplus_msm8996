@@ -17,6 +17,7 @@
  */
 
 #include "wmi_unified_action_oui_tlv.h"
+#include "wmi_unified_priv.h"
 
 bool wmi_get_action_oui_id(enum action_oui_id action_id,
 			   wmi_vendor_oui_action_id *id)
@@ -198,6 +199,9 @@ send_action_oui_cmd_tlv(wmi_unified_t wmi_handle,
 		WMI_LOGE(FL("action oui is empty"));
 		return QDF_STATUS_E_INVAL;
 	}
+
+	if (wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_ACTION_OUI))
+		return QDF_STATUS_SUCCESS;
 
 	no_oui_extns = req->no_oui_extensions;
 	total_no_oui_extns = req->total_no_oui_extensions;
