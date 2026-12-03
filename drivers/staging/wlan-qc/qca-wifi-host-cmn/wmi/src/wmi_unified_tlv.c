@@ -2980,6 +2980,18 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	WMI_LOGD("scan flags 0x%x ext 0x%x events 0x%x fixed %zu len %zu",
 		 cmd->scan_ctrl_flags, cmd->scan_ctrl_flags_ext,
 		 cmd->notify_scan_events, fixed_len, len);
+	WMI_LOGD("scan prio %u act %u act2g %u pas %u minrest %u maxrest %u rep %u spc %u idle %u max %u pdly %u burst %u nprobe %u nchan %u nssid %u nbssid %u ie %u voui %u",
+		 cmd->scan_priority, cmd->dwell_time_active,
+		 cmd->dwell_time_active_2g, cmd->dwell_time_passive,
+		 cmd->min_rest_time, cmd->max_rest_time,
+		 cmd->repeat_probe_time, cmd->probe_spacing_time,
+		 cmd->idle_time, cmd->max_scan_time, cmd->probe_delay,
+		 cmd->burst_duration, cmd->n_probes, cmd->num_chan,
+		 cmd->num_ssids, cmd->num_bssid, cmd->ie_len,
+		 cmd->num_vendor_oui);
+	if (params->extraie.len)
+		QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_WMI, QDF_TRACE_LEVEL_DEBUG,
+				   params->extraie.ptr, params->extraie.len);
 
 	buf_ptr += fixed_len;
 	tmp_ptr = (uint32_t *) (buf_ptr + WMI_TLV_HDR_SIZE);

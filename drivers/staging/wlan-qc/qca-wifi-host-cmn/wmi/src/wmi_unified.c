@@ -1453,8 +1453,18 @@ QDF_STATUS wmi_unified_cmd_send(wmi_unified_t wmi_handle, wmi_buf_t buf,
 	/* Do sanity check on the TLV parameter structure */
 	if (wmi_handle->target_type == WMI_TLV_TARGET) {
 		void *buf_ptr = (void *)qdf_nbuf_data(buf);
+		/*
+		 * Legacy ROME start scan in the qcacld-2.0 layout (shorter
+		 * fixed param, no phymode TLV) does not match the cld3 TLV
+		 * table; the firmware's own table is the cld2 one.
+		 */
+		bool rome_scan = cmd_id == WMI_START_SCAN_CMDID &&
+			WMITLV_GET_TLVLEN(WMITLV_GET_HDR(buf_ptr)) <
+			WMITLV_GET_STRUCT_TLVLEN(
+				wmi_start_scan_cmd_fixed_param);
 
-		if (wmi_handle->ops->wmi_check_command_params(NULL, buf_ptr, len, cmd_id)
+		if (!rome_scan &&
+		    wmi_handle->ops->wmi_check_command_params(NULL, buf_ptr, len, cmd_id)
 			!= 0) {
 			QDF_TRACE(QDF_MODULE_ID_WMI, QDF_TRACE_LEVEL_ERROR,
 			"\nERROR: %s: Invalid WMI Param Buffer for Cmd:%d",
