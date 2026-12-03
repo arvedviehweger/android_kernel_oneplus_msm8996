@@ -4137,7 +4137,6 @@ static int tasha_codec_enable_lineout_pa(struct snd_soc_dapm_widget *w,
 		/* 5ms sleep is required after PA is enabled as per
 		 * HW requirement
 		 */
-		tasha_spk_amp_enable(codec, true);
 		usleep_range(5000, 5500);
 		snd_soc_update_bits(codec, lineout_vol_reg,
 				    0x10, 0x00);
@@ -4155,7 +4154,6 @@ static int tasha_codec_enable_lineout_pa(struct snd_soc_dapm_widget *w,
 		/* 5ms sleep is required after PA is disabled as per
 		 * HW requirement
 		 */
-		tasha_spk_amp_enable(codec, false);
 		usleep_range(5000, 5500);
 		tasha_codec_override(codec, CLS_AB, event);
 		if (!(strcmp(w->name, "ANC LINEOUT1 PA")) ||
