@@ -3634,6 +3634,7 @@ int gpu_clk_notifier_cb(struct notifier_block *nb, unsigned long evt,
 static int gpucc_msm8996_set_vdd_class(int gpuver)
 {
 	struct clk_init_data *clk_data = &gfx3d_clk_src_init_data;
+	unsigned long *mx_rate_max;
 	int ret = 0;
 
 	/* Ensure first entry is initialized to zero */
@@ -3676,6 +3677,17 @@ static int gpucc_msm8996_set_vdd_class(int gpuver)
 		clk_data->rate_max[VDD_GFX_TURBO_L1] = 624000000;
 		clk_data->rate_max[VDD_GFX_SUPER_TURBO] = 652800000;
 		vdd_gpu_mx.num_levels = VDD_MX_TURBO + 1;
+		/*
+		 * 4.4 qcom,gfxfreq-mx-speedbin0 (msm8996pro.dtsi): MX corner 4
+		 * up to 315 MHz, 5 up to 510 MHz, 7 for 560/624/652.8 MHz.
+		 * The generic map votes TURBO_L1 for 624 MHz and has no
+		 * 652.8 MHz entry, which made the 652.8 MHz set fail (-22).
+		 */
+		mx_rate_max = gpu_gx_gfx3d_clk.clkr.hw.init->rate_max;
+		memset(mx_rate_max, 0, sizeof(unsigned long) * VDD_MX_MAX);
+		mx_rate_max[VDD_MX_SVS] = 315000000;
+		mx_rate_max[VDD_MX_SVS_PLUS] = 510000000;
+		mx_rate_max[VDD_MX_TURBO] = 652800000;
 		/*
 		 * 4.4 parity (gfx3d_clk_src_v2): mmpll9/2 for 624/652.8 MHz,
 		 * mmpll2/mmpll8 ping-pong below, no mmpll0, vdd_gfx voted
