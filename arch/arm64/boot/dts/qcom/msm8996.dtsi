@@ -681,6 +681,21 @@
 		BW_OPP_ENTRY( 1804, 8);	/* 13763 MB/s */
 	};
 
+	/* 4.4 qcom,bw-tbl of the memlat devices */
+	memlat_bw_opp_table: memlat-bw-opp-table {
+		compatible = "operating-points-v2";
+		BW_OPP_ENTRY( 200,  8);	/* 1525 MB/s */
+		BW_OPP_ENTRY( 300,  8);	/* 2288 MB/s */
+		BW_OPP_ENTRY( 460,  8);	/* 3509 MB/s */
+		BW_OPP_ENTRY( 533,  8);	/* 4066 MB/s */
+		BW_OPP_ENTRY( 672,  8);	/* 5126 MB/s */
+		BW_OPP_ENTRY( 777,  8);	/* 5928 MB/s */
+		BW_OPP_ENTRY( 1036, 8);	/* 7904 MB/s */
+		BW_OPP_ENTRY( 1296, 8);	/* 9887 MB/s */
+		BW_OPP_ENTRY( 1555, 8);	/* 11863 MB/s */
+		BW_OPP_ENTRY( 1804, 8);	/* 13763 MB/s */
+	};
+
 	cpubw: qcom,cpubw {
 		compatible = "qcom,devbw";
 		governor = "performance";
@@ -714,7 +729,7 @@
 		qcom,src-dst-ports = <1 512>;
 		qcom,active-only;
 		status = "ok";
-		operating-points-v2 = <&ddr_bw_opp_table>;
+		operating-points-v2 = <&memlat_bw_opp_table>;
 	};
 
 	memlat_cpu2: qcom,memlat-cpu2 {
@@ -723,7 +738,7 @@
 		qcom,src-dst-ports = <1 512>;
 		qcom,active-only;
 		status = "ok";
-		operating-points-v2 = <&ddr_bw_opp_table>;
+		operating-points-v2 = <&memlat_bw_opp_table>;
 	};
 
 	qcom,arm-memlat-mon-0 {
@@ -732,9 +747,9 @@
 		qcom,target-dev = <&memlat_cpu0>;
 		qcom,core-dev-table =
 			<  307200 1525 >,
-			<  480000 3509 >,
-			< 1113600 5928 >,
-			< 1593600 7904 >;
+			<  537600 3509 >,
+			<  691200 4066 >,
+			<  768000 5928 >;
 	};
 
 	qcom,arm-memlat-mon-2 {
@@ -742,12 +757,13 @@
 		qcom,cpulist =	<&CPU2 &CPU3>;
 		qcom,target-dev = <&memlat_cpu2>;
 		qcom,core-dev-table =
-			<  300000  1525 >,
-			<  480000  3509 >,
-			< 1036800  4066 >,
-			< 1296000  9887 >,
-			< 1555000 11863 >,
-			< 1824000 13763 >;
+			<  307200  1525 >,
+			<  825600  3509 >,
+			< 1209600  4066 >,
+			< 1440000  7904 >,
+			< 1747200  9887 >,
+			< 2054400 11863 >,
+			< 2342400 13763 >;
 	};
 
 	devfreq_compute0: qcom,devfreq-compute0 {
