@@ -2600,7 +2600,7 @@ static int venus_hfi_session_end(void *session)
 
 	mutex_lock(&device->lock);
 
-	if (!msm_vidc_fw_coverage) {
+	if (msm_vidc_fw_coverage) {
 		if (__sys_set_coverage(sess->device, msm_vidc_fw_coverage))
 			dprintk(VIDC_WARN, "Fw_coverage msg ON failed\n");
 	}
