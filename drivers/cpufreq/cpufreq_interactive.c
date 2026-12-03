@@ -72,6 +72,12 @@ struct interactive_tunables {
 #define DEFAULT_MIN_SAMPLE_TIME (80 * USEC_PER_MSEC)
 	unsigned long min_sample_time;
 
+	/*
+	 * Stay at max freq for at least max_freq_hysteresis before dropping
+	 * frequency (4.4).
+	 */
+	unsigned long max_freq_hysteresis;
+
 	/* The sample rate of the timer used to increase frequency */
 	unsigned long sampling_rate;
 
@@ -106,6 +112,7 @@ struct interactive_policy {
 	struct cpufreq_policy *policy;
 	struct interactive_tunables *tunables;
 	struct list_head tunables_hook;
+	u64 max_freq_hyst_start_time;
 };
 
 /* Separate instance required for each CPU */
@@ -372,6 +379,9 @@ static void eval_target_freq(struct interactive_cpu *icpu)
 	unsigned long flags;
 	int cpu_load;
 	int cpu = smp_processor_id();
+	struct interactive_policy *ipolicy = icpu->ipolicy;
+	bool skip_hispeed_logic = false, skip_min_sample_time = false;
+	bool jump_to_max_no_ts = false, start_hyst = true;
 
 	spin_lock_irqsave(&icpu->load_lock, flags);
 	now = update_load(icpu, smp_processor_id());
@@ -389,7 +399,19 @@ static void eval_target_freq(struct interactive_cpu *icpu)
 	tunables->boosted = tunables->boost ||
 			    now < tunables->boostpulse_endtime;
 
-	if (cpu_load >= tunables->go_hispeed_load || tunables->boosted) {
+	/* max_freq_hysteresis as on 4.4 */
+	if (now - ipolicy->max_freq_hyst_start_time <
+	    tunables->max_freq_hysteresis &&
+	    cpu_load >= tunables->go_hispeed_load &&
+	    icpu->target_freq < policy->max) {
+		skip_hispeed_logic = true;
+		skip_min_sample_time = true;
+		jump_to_max_no_ts = true;
+	}
+
+	if (jump_to_max_no_ts) {
+		new_freq = policy->cpuinfo.max_freq;
+	} else if (cpu_load >= tunables->go_hispeed_load || tunables->boosted) {
 		if (policy->cur < tunables->hispeed_freq) {
 			new_freq = tunables->hispeed_freq;
 		} else {
@@ -405,7 +427,16 @@ static void eval_target_freq(struct interactive_cpu *icpu)
 			new_freq = tunables->hispeed_freq;
 	}
 
-	if (policy->cur >= tunables->hispeed_freq &&
+	if (now - ipolicy->max_freq_hyst_start_time <
+	    tunables->max_freq_hysteresis) {
+		if (new_freq < policy->max &&
+		    policy->max <= tunables->hispeed_freq)
+			start_hyst = false;
+		new_freq = max(tunables->hispeed_freq, new_freq);
+	}
+
+	if (!skip_hispeed_logic &&
+	    policy->cur >= tunables->hispeed_freq &&
 	    new_freq > policy->cur &&
 	    now - icpu->pol_hispeed_val_time < freq_to_above_hispeed_delay(tunables, policy->cur)) {
 		trace_cpufreq_interactive_notyet(cpu, cpu_load,
@@ -424,7 +455,8 @@ static void eval_target_freq(struct interactive_cpu *icpu)
 	 * floor frequency for the minimum sample time since last validated.
 	 */
 	max_fvtime = max(icpu->pol_floor_val_time, icpu->loc_floor_val_time);
-	if (new_freq < icpu->floor_freq && icpu->target_freq >= policy->cur) {
+	if (!skip_min_sample_time &&
+	    new_freq < icpu->floor_freq && icpu->target_freq >= policy->cur) {
 		if (now - max_fvtime < tunables->min_sample_time) {
 			trace_cpufreq_interactive_notyet(cpu, cpu_load,
 				icpu->target_freq, policy->cur, new_freq);
@@ -440,11 +472,15 @@ static void eval_target_freq(struct interactive_cpu *icpu)
 	 * (or the indefinite boost is turned off).
 	 */
 
-	if (!tunables->boosted || new_freq > tunables->hispeed_freq) {
+	if ((!tunables->boosted || new_freq > tunables->hispeed_freq) &&
+	    !jump_to_max_no_ts) {
 		icpu->floor_freq = new_freq;
 		if (icpu->target_freq >= policy->cur || new_freq >= policy->cur)
 			icpu->loc_floor_val_time = now;
 	}
+
+	if (start_hyst && new_freq >= policy->max && !jump_to_max_no_ts)
+		ipolicy->max_freq_hyst_start_time = now;
 
 	if (icpu->target_freq == new_freq &&
 	    icpu->target_freq <= policy->cur) {
@@ -854,6 +890,22 @@ static ssize_t store_min_sample_time(struct gov_attr_set *attr_set,
 	return count;
 }
 
+static ssize_t store_max_freq_hysteresis(struct gov_attr_set *attr_set,
+					 const char *buf, size_t count)
+{
+	struct interactive_tunables *tunables = to_tunables(attr_set);
+	unsigned long val;
+	int ret;
+
+	ret = kstrtoul(buf, 0, &val);
+	if (ret < 0)
+		return ret;
+
+	tunables->max_freq_hysteresis = val;
+
+	return count;
+}
+
 static ssize_t show_timer_rate(struct gov_attr_set *attr_set, char *buf)
 {
 	struct interactive_tunables *tunables = to_tunables(attr_set);
@@ -979,6 +1031,7 @@ static ssize_t store_io_is_busy(struct gov_attr_set *attr_set, const char *buf,
 show_one(hispeed_freq, "%u");
 show_one(go_hispeed_load, "%lu");
 show_one(min_sample_time, "%lu");
+show_one(max_freq_hysteresis, "%lu");
 show_one(timer_slack, "%lu");
 show_one(boost, "%u");
 show_one(boostpulse_duration, "%u");
@@ -989,6 +1042,7 @@ gov_attr_rw(above_hispeed_delay);
 gov_attr_rw(hispeed_freq);
 gov_attr_rw(go_hispeed_load);
 gov_attr_rw(min_sample_time);
+gov_attr_rw(max_freq_hysteresis);
 gov_attr_rw(timer_rate);
 gov_attr_rw(timer_slack);
 gov_attr_rw(boost);
@@ -1002,6 +1056,7 @@ static struct attribute *interactive_attributes[] = {
 	&hispeed_freq.attr,
 	&go_hispeed_load.attr,
 	&min_sample_time.attr,
+	&max_freq_hysteresis.attr,
 	&timer_rate.attr,
 	&timer_slack.attr,
 	&boost.attr,
