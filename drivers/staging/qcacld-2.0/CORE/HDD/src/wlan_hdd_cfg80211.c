@@ -55,6 +55,17 @@
 
 
 #include <linux/version.h>
+#include <linux/nl80211.h>
+/*
+ * NL80211_WPA_VERSION_3 (1 << 2) is in nl80211 since 5.2; the 4.4 kernel
+ * had it as a backport. Same value either way.
+ */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 2, 0)
+#define HDD_NL80211_WPA_VERSION_3 NL80211_WPA_VERSION_3
+#else
+#define HDD_NL80211_WPA_VERSION_3 (1 << 2)
+#endif
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -5887,7 +5898,7 @@ static bool put_wifi_iface_stats(tpSirWifiIfaceStat pWifiIfaceStat,
             return FALSE;
 
         if (FALSE == put_wifi_wmm_ac_stat(
-                &pWifiIfaceStat->ac_stats[i],
+                (tpSirWifiWmmAcStat)&pWifiIfaceStat->ac_stats[i],
                 vendor_event))
         {
             hddLog(VOS_TRACE_LEVEL_ERROR,
@@ -24694,7 +24705,7 @@ int wlan_hdd_cfg80211_set_privacy(hdd_adapter_t *pAdapter,
 
     if (req->crypto.wpa_versions)
     {
-        if (req->crypto.wpa_versions & (NL80211_WPA_VERSION_2 | NL80211_WPA_VERSION_3))
+        if (req->crypto.wpa_versions & (NL80211_WPA_VERSION_2 | HDD_NL80211_WPA_VERSION_3))
         {
             pWextState->wpaVersion = IW_AUTH_WPA_VERSION_WPA2;
         }

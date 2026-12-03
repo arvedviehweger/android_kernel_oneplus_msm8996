@@ -28,7 +28,7 @@ config CNSS2_QMI
 
 config CNSS_ASYNC
 	bool "Enable/disable CNSS platform driver asynchronous probe"
-	depends on CNSS2
+	depends on CNSS || CNSS2
 	---help---
 	  If enabled, CNSS platform driver would do asynchronous probe.
 	  Using asynchronous probe will allow CNSS platform driver to
@@ -37,7 +37,7 @@ config CNSS_ASYNC
 
 config BUS_AUTO_SUSPEND
 	bool "Enable/Disable Runtime PM support for PCIe based WLAN Drivers"
-	depends on CNSS2
+	depends on CNSS || CNSS2
 	depends on PCI
 	---help---
 	  Runtime Power Management is supported for PCIe based WLAN Drivers.

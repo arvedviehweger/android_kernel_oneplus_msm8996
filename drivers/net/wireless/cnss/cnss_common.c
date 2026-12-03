@@ -10,6 +10,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/sched/debug.h>
 #include <linux/export.h>
 #include <linux/kernel.h>
 #include <linux/delay.h>

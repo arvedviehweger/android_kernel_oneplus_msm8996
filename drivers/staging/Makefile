@@ -51,3 +51,4 @@ obj-$(CONFIG_CRYPTO_DEV_CCREE)	+= ccree/
 obj-$(CONFIG_DRM_VBOXVIDEO)	+= vboxvideo/
 obj-$(CONFIG_PI433)		+= pi433/
 obj-y				+= wlan-qc/
+obj-$(CONFIG_QCA_CLD2_WLAN)	+= qcacld-2.0/

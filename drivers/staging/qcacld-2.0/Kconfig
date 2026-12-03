@@ -1,8 +1,11 @@
 comment "Qualcomm Atheros CLD WLAN module"
 
-config QCA_CLD_WLAN
-
-	tristate "Qualcomm Atheros CLD WLAN module"
+config QCA_CLD2_WLAN
+	tristate "Qualcomm Atheros CLD WLAN module (qcacld-2.0, QCA6174 ROME)"
+	depends on CNSS && !QCA_CLD_WLAN
 	default n
 	help
-	Add support for the Qualcomm Atheros CLD WLAN module
+	Add support for the Qualcomm Atheros CLD WLAN module.
+	This is qcacld-2.0 from the 4.4 kernel, for the QCA6174 (ROME)
+	with the legacy cnss platform driver. Only one of qcacld-2.0
+	(QCA_CLD2_WLAN) and qcacld-3.0 (QCA_CLD_WLAN) can be enabled.

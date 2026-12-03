@@ -93,7 +93,7 @@ ifeq ($(KERNEL_BUILD), 1)
         CONFIG_WLAN_FEATURE_FILS := n
         endif
 
-	ifneq ($(CONFIG_QCA_CLD_WLAN),)
+	ifneq ($(CONFIG_QCA_CLD2_WLAN),)
         ifeq ($(CONFIG_CNSS),y)
 		#Flag to enable Protected Managment Frames (11w) feature
 		CONFIG_WLAN_FEATURE_11W := y

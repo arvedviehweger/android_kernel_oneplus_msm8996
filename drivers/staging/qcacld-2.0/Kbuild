@@ -924,7 +924,7 @@ CDEFINES +=	-DQCA_SUPPORT_TXRX_VDEV_PAUSE_LL \
 		-DQCA_SUPPORT_TXRX_VDEV_LL_TXQ
 endif
 
-ifneq ($(CONFIG_QCA_CLD_WLAN),)
+ifneq ($(CONFIG_QCA_CLD2_WLAN),)
 CDEFINES += -DWCN_PRONTO
 CDEFINES += -DWCN_PRONTO_V1
 endif
@@ -1632,9 +1632,9 @@ endif
 
 # Module information used by KBuild framework
 ifeq ($(CONFIG_FEATURE_LARGE_PREALLOC),y)
-obj-$(CONFIG_QCA_CLD_WLAN) += wlan_prealloc.o
+obj-$(CONFIG_QCA_CLD2_WLAN) += wlan_prealloc.o
 wlan_prealloc-y := $(OBJS)
 else
-obj-$(CONFIG_QCA_CLD_WLAN) += $(MODNAME).o
+obj-$(CONFIG_QCA_CLD2_WLAN) += $(MODNAME).o
 $(MODNAME)-y := $(OBJS)
 endif

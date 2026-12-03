@@ -10,6 +10,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/version.h>
 #include <linux/export.h>
 #include <linux/qcomwlan_secif.h>
 #include <crypto/aes.h>
@@ -42,6 +43,8 @@ int wcnss_wlan_crypto_ahash_setkey(struct crypto_ahash *tfm, const u8 *key,
 }
 EXPORT_SYMBOL(wcnss_wlan_crypto_ahash_setkey);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)
+/* ablkcipher users are gone in 4.13+; qcacld-2.0 never used these */
 struct crypto_ablkcipher *
 wcnss_wlan_crypto_alloc_ablkcipher(const char *alg_name, u32 type, u32 mask)
 {
@@ -60,6 +63,7 @@ void wcnss_wlan_crypto_free_ablkcipher(struct crypto_ablkcipher *tfm)
 	crypto_free_ablkcipher(tfm);
 }
 EXPORT_SYMBOL(wcnss_wlan_crypto_free_ablkcipher);
+#endif
 
 void wcnss_wlan_crypto_free_cipher(struct crypto_cipher *tfm)
 {
