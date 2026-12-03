@@ -2838,13 +2838,13 @@
 
 &gdsc_venus_core0 {
 	clock-names = "core0_clk";
-	clocks = <&clock_mmss VIDEO_SUBCORE0_CLK_SRC>;
+	clocks = <&clock_mmss VIDEO_SUBCORE0_CLK>;
 	status = "ok";
 };
 
 &gdsc_venus_core1 {
 	clock-names = "core1_clk";
-	clocks = <&clock_mmss VIDEO_SUBCORE1_CLK_SRC>;
+	clocks = <&clock_mmss VIDEO_SUBCORE1_CLK>;
 	status = "ok";
 };
 
