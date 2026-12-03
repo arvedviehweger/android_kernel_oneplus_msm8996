@@ -187,12 +187,21 @@ static QDF_STATUS target_if_reg_phyerr_events_dfs2(
 	if (dfs_rx_ops && dfs_rx_ops->dfs_is_phyerr_filter_offload)
 		if (QDF_IS_STATUS_SUCCESS(
 			dfs_rx_ops->dfs_is_phyerr_filter_offload(psoc,
-						&is_phyerr_filter_offload)))
-			if (is_phyerr_filter_offload)
-				ret = wmi_unified_register_event(
-						wmi_handle,
-						wmi_dfs_radar_event_id,
-						target_if_radar_event_handler);
+						&is_phyerr_filter_offload))) {
+			if (!is_phyerr_filter_offload) {
+				/*
+				 * Host DFS: the firmware sends raw phyerr
+				 * events, which wma registers itself
+				 * (wmi_phyerr_event_id). There is no radar
+				 * event to register here.
+				 */
+				return QDF_STATUS_SUCCESS;
+			}
+			ret = wmi_unified_register_event(
+					wmi_handle,
+					wmi_dfs_radar_event_id,
+					target_if_radar_event_handler);
+		}
 
 	if (ret) {
 		target_if_err("failed to register wmi_dfs_radar_event_id");
