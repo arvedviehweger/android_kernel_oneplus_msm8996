@@ -305,6 +305,15 @@ int tfa98xx_bulk_write_raw(struct snd_soc_codec *codec, const u8 *data,
 		unsigned int first = data[0];
 		unsigned int last = first + (count - 2) / 2;
 
+		/*
+		 * CF_MEM (0x72) is the DSP memory data port: the I2C
+		 * subaddress stays there and the DSP address increments
+		 * (CF_CONTROLS AIF), so a burst that reaches CF_MEM ends
+		 * at CF_MEM (patch, config and DSP messages).
+		 */
+		if (first <= TFA98XX_CF_MEM && TFA98XX_CF_MEM < last)
+			last = TFA98XX_CF_MEM;
+
 		if ((first <= TFA98XX_GUARD_MTPCTRL_REG &&
 		     TFA98XX_GUARD_MTPCTRL_REG <= last) ||
 		    (first <= TFA98XX_MTP && TFA98XX_MTP <= last)) {
