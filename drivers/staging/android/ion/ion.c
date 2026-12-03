@@ -573,52 +573,41 @@ static int ion_sgl_sync_range(struct device *dev, struct scatterlist *sgl,
 {
 	int i;
 	struct scatterlist *sg;
-	unsigned int len = 0;
-	dma_addr_t sg_dma_addr;
+	unsigned long pos = 0;
 
+	/*
+	 * Partial cache maintenance over every segment the range touches.
+	 * Each segment carries its own dma address (the physical address,
+	 * see ion_buffer_create), so multi-segment buffers such as system
+	 * heap buffers work as they did with the 4.4 msm ion_flush_data.
+	 */
 	for_each_sg(sgl, sg, nents, i) {
+		unsigned long seg_start, seg_end, start, end;
+
 		if (sg_dma_len(sg) == 0)
 			break;
 
-		if (i > 0) {
-			pr_warn_ratelimited(
-				"Partial cmo only supported with 1 segment\n"
-				"is dma_set_max_seg_size being set on dev:%s\n",
-				dev_name(dev));
-			return -EINVAL;
-		}
-	}
+		seg_start = pos;
+		seg_end = pos + sg_dma_len(sg);
+		pos = seg_end;
 
-
-	for_each_sg(sgl, sg, nents, i) {
-		unsigned int sg_offset, sg_left, size = 0;
-
-		if (i == 0)
-			sg_dma_addr = sg_dma_address(sg);
-
-		len += sg->length;
-		if (len <= offset) {
-			sg_dma_addr += sg->length;
+		if (seg_end <= offset)
 			continue;
-		}
-
-		sg_left = len - offset;
-		sg_offset = sg->length - sg_left;
-
-		size = (length < sg_left) ? length : sg_left;
-		if (for_cpu)
-			dma_sync_single_range_for_cpu(dev, sg_dma_addr,
-						      sg_offset, size, dir);
-		else
-			dma_sync_single_range_for_device(dev, sg_dma_addr,
-							 sg_offset, size, dir);
-
-		offset += size;
-		length -= size;
-		sg_dma_addr += sg->length;
-
-		if (length == 0)
+		if (seg_start >= offset + length)
 			break;
+
+		start = max(offset, seg_start);
+		end = min(offset + length, seg_end);
+
+		if (for_cpu)
+			dma_sync_single_range_for_cpu(dev, sg_dma_address(sg),
+						      start - seg_start,
+						      end - start, dir);
+		else
+			dma_sync_single_range_for_device(dev,
+							 sg_dma_address(sg),
+							 start - seg_start,
+							 end - start, dir);
 	}
 
 	return 0;
