@@ -208,7 +208,6 @@ static int mdss_inc_timeline_locked(struct mdss_timeline *tl,
 		int increment)
 {
 	struct mdss_fence *f, *next;
-	s32 val;
 	bool is_signaled = false;
 	struct list_head local_list_head;
 	unsigned long flags;
@@ -218,7 +217,7 @@ static int mdss_inc_timeline_locked(struct mdss_timeline *tl,
 	spin_lock(&tl->list_lock);
 	if (list_empty(&tl->fence_list_head)) {
 		pr_debug("fence list is empty\n");
-		tl->value += 1;
+		tl->value += increment;
 		spin_unlock(&tl->list_lock);
 		return 0;
 	}
@@ -228,9 +227,7 @@ static int mdss_inc_timeline_locked(struct mdss_timeline *tl,
 	spin_unlock(&tl->list_lock);
 
 	spin_lock_irqsave(&tl->lock, flags);
-	val = tl->next_value - tl->value;
-	if (val >= increment)
-		tl->value += increment;
+	tl->value += increment;
 	spin_unlock_irqrestore(&tl->lock, flags);
 
 	list_for_each_entry_safe(f, next, &local_list_head, fence_list) {

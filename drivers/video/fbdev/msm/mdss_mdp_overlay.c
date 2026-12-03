@@ -6208,7 +6208,8 @@ __vsync_retire_get_fence(struct msm_sync_pt_data *sync_pt_data)
 		return ERR_PTR(-EPERM);
 	}
 
-	value = 1 + mdp5_data->retire_cnt;
+	value = mdss_get_timeline_retire_ts(mdp5_data->vsync_timeline) + 1 +
+		mdp5_data->retire_cnt;
 	mdp5_data->retire_cnt++;
 
 	return mdss_fb_sync_get_fence(mdp5_data->vsync_timeline,

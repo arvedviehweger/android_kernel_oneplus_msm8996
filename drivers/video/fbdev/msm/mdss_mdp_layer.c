@@ -1418,7 +1418,9 @@ static struct mdss_fence *__create_fence(struct msm_fb_data_type *mfd,
 	if ((fence_type == MDSS_MDP_RETIRE_FENCE) &&
 		(mfd->panel.type == MIPI_CMD_PANEL)) {
 		if (mdp5_data->vsync_timeline) {
-			value = 1 + mdp5_data->retire_cnt++;
+			value = mdss_get_timeline_retire_ts(
+					mdp5_data->vsync_timeline) + 1 +
+				mdp5_data->retire_cnt++;
 			sync_fence = mdss_fb_sync_get_fence(
 				mdp5_data->vsync_timeline, fence_name,
 				value);
@@ -1426,20 +1428,21 @@ static struct mdss_fence *__create_fence(struct msm_fb_data_type *mfd,
 			return ERR_PTR(-EPERM);
 		}
 	} else if (fence_type == MDSS_MDP_CWB_RETIRE_FENCE) {
-//		sync_fence = mdss_fb_sync_get_fence(sync_pt_data->timeline,
-//				fence_name, sync_pt_data->timeline_value + 1);
-		sync_fence = mdss_fb_sync_get_fence(
-						sync_pt_data->timeline,
-						fence_name, value + 1);
+		sync_fence = mdss_fb_sync_get_fence(sync_pt_data->timeline,
+				fence_name, mdss_get_timeline_retire_ts(
+					sync_pt_data->timeline) + 1);
 	} else {
+		/* value is the offset from the current timeline value */
 		if (fence_type == MDSS_MDP_RETIRE_FENCE)
 			sync_fence = mdss_fb_sync_get_fence(
-						sync_pt_data->timeline_retire,
-						fence_name, value);
+				sync_pt_data->timeline_retire, fence_name,
+				mdss_get_timeline_retire_ts(
+					sync_pt_data->timeline_retire) + value);
 		else
 			sync_fence = mdss_fb_sync_get_fence(
-						sync_pt_data->timeline,
-						fence_name, value);
+				sync_pt_data->timeline, fence_name,
+				mdss_get_timeline_retire_ts(
+					sync_pt_data->timeline) + value);
 	}
 
 	if (IS_ERR_OR_NULL(sync_fence)) {
