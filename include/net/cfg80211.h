@@ -99,6 +99,20 @@
 struct wiphy;
 
 /*
+ * Feature markers the 4.4 kernel defined for qcacld (backports there).
+ * 4.14 has all of these APIs upstream; qcacld-2.0 tests the markers.
+ */
+#define CFG80211_SCAN_BSSID 1
+#define CFG80211_CONNECT_PREV_BSSID 1
+#define CFG80211_CONNECT_BSS 1
+#define CFG80211_ABORT_SCAN 1
+#define CFG80211_BEACON_TX_RATE_CUSTOM_BACKPORT 1
+#define CFG80211_RAND_TA_FOR_PUBLIC_ACTION_FRAME 1
+#define CFG80211_REPORT_BETTER_BSS_IN_SCHED_SCAN 1
+#define CFG80211_CONNECT_TIMEOUT 1
+#define CFG80211_CONNECT_TIMEOUT_REASON_CODE 1
+
+/*
  * wireless hardware capability structures
  */
 
