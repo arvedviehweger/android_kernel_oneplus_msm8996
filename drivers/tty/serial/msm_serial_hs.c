@@ -315,7 +315,8 @@ static int msm_hs_ioctl(struct uart_port *uport, unsigned int cmd,
 		return -ENODEV;
 
 	switch (cmd) {
-	case MSM_ENABLE_UART_CLOCK: {
+	case MSM_ENABLE_UART_CLOCK:
+	case MSM_ENABLE_UART_CLOCK_44: {
 		ret = msm_hs_request_clock_on(&msm_uport->uport);
 #ifdef CONFIG_BT_MSM_SLEEP
 		if (msm_uport->is_bt_port)
@@ -323,7 +324,8 @@ static int msm_hs_ioctl(struct uart_port *uport, unsigned int cmd,
 #endif
 		break;
 	}
-	case MSM_DISABLE_UART_CLOCK: {
+	case MSM_DISABLE_UART_CLOCK:
+	case MSM_DISABLE_UART_CLOCK_44: {
 		ret = msm_hs_request_clock_off(&msm_uport->uport);
 #ifdef CONFIG_BT_MSM_SLEEP
 		if (msm_uport->is_bt_port)
@@ -331,7 +333,8 @@ static int msm_hs_ioctl(struct uart_port *uport, unsigned int cmd,
 #endif
 		break;
 	}
-	case MSM_GET_UART_CLOCK_STATUS: {
+	case MSM_GET_UART_CLOCK_STATUS:
+	case MSM_GET_UART_CLOCK_STATUS_44: {
 		/* Return value 0 - UART CLOCK is OFF
 		 * Return value 1 - UART CLOCK is ON
 		 */

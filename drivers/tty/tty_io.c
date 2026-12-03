@@ -2652,6 +2652,13 @@ long tty_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		tty_warn_deprecated_flags(p);
 		break;
 	case TIOCGPTPEER:
+		/*
+		 * 0x5441 was TIOCPMGET (msm_serial_hs clock vote) on 4.4 and
+		 * vendor userspace still sends it. Only ptys own TIOCGPTPEER;
+		 * hand the number to every other driver as 4.4 did.
+		 */
+		if (tty->driver->type != TTY_DRIVER_TYPE_PTY)
+			break;
 		/* Special because the struct file is needed */
 		return ptm_open_peer(file, tty, (int)arg);
 	default:
