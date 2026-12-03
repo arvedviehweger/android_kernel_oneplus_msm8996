@@ -644,6 +644,11 @@
 
 	m4m_cache: qcom,m4m {
 		compatible = "devfreq-simple-dev";
+		/*
+		 * CBF scaling stays off until CBF DVFS is verified on 4.14;
+		 * 4.4 scales it with the cpufreq governor.
+		 */
+		status = "disabled";
 		clock-names = "devfreq_clk";
 		clocks = <&clock_cbf P_CBF_MUX>;
 		governor = "cpufreq";
