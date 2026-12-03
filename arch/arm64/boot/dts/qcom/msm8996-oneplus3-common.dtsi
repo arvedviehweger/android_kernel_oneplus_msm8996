@@ -736,6 +736,15 @@
 	/delete-property/ pinctrl-1;
 };
 
+/*
+ * 4.4: the OnePlus tert MI2S DAI has pinctrl-names but no states. GPIO 75/76
+ * are not I2S here: GPIO 76 is the S1302 touchkey reset (8-0020).
+ */
+&dai_mi2s {
+	/delete-property/ pinctrl-0;
+	/delete-property/ pinctrl-1;
+};
+
 &slim_msm {
 	tasha_codec {
 		qcom,cdc-micbias2-mv = <2700>;
