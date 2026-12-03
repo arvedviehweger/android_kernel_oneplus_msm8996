@@ -1472,18 +1472,26 @@ EXPORT_SYMBOL_GPL(clk_gfx3d_ops);
 /*
  * msm8996pro (821) GFX3D source, after the 4.4 gfx3d_clk_src_v2 mux_div:
  * - the RCG does not divide (CFG HID 0, 4.4 reads back CFG_RCGR 0x300) and
- *   only switches between mmpll2 (index 3) and mmpll8 (index 4);
- * - every rate change moves to the other PLL, so the PLL being reprogrammed
- *   is never the one the RCG runs on (4.4 refuses to reconfigure a prepared
- *   mmpll2/mmpll8: no_prepared_reconfig);
- * - mmpll9 (624/652.8 MHz) is not used here; the caller limits the rate;
+ *   only switches between mmpll9 (index 2), mmpll2 (index 3) and mmpll8
+ *   (index 4);
+ * - 624/652.8 MHz come from mmpll9 (index 2) like 4.4, where mmpll9_postdiv
+ *   is the first mux_div parent and the only one with an exact match:
+ *   mmpll9 at 1248/1305.6 MHz with its fixed /2 post divider. Between those
+ *   two rates the RCG stays on mmpll9 and the PLL is retuned in place
+ *   (dynamic update, as the 4.4 alpha PLL does for mmpll9);
+ * - every other rate change moves between mmpll2 and mmpll8, so the PLL
+ *   being reprogrammed is never the one the RCG runs on (4.4 refuses to
+ *   reconfigure a prepared mmpll2/mmpll8: no_prepared_reconfig);
  * - enable/disable set and clear ROOT_EN like 4.4 force_enable_md.
  */
+#define GFX3D_MMPLL9_MIN_RATE	1248000000UL
+#define GFX3D_MMPLL9_MAX_RATE	1500000000UL
+
 static int clk_gfx3d_pingpong_determine_rate(struct clk_hw *hw,
 					     struct clk_rate_request *req)
 {
 	struct clk_rate_request parent_req = { };
-	struct clk_hw *p2, *p8, *xo;
+	struct clk_hw *p2, *p8, *p9, *xo;
 	int ret;
 
 	if (req->max_rate && req->rate > req->max_rate)
@@ -1496,6 +1504,25 @@ static int clk_gfx3d_pingpong_determine_rate(struct clk_hw *hw,
 		req->best_parent_hw = xo;
 		req->best_parent_rate = req->rate;
 		return 0;
+	}
+
+	/*
+	 * mmpll9 runs from 1248 to 1500 MHz (4.4 min_supported_freq 1248 MHz)
+	 * behind a /2 post divider: only rates whose double lies in that
+	 * range are asked from it, so no other divider can be picked.
+	 */
+	p9 = clk_hw_get_parent_by_index(hw, 2);
+	if (p9 && req->rate >= GFX3D_MMPLL9_MIN_RATE / 2 &&
+	    req->rate <= GFX3D_MMPLL9_MAX_RATE / 2) {
+		parent_req.rate = req->rate;
+		parent_req.max_rate = ULONG_MAX;
+		ret = __clk_determine_rate(p9, &parent_req);
+		if (!ret && parent_req.rate == req->rate) {
+			req->best_parent_hw = p9;
+			req->best_parent_rate = parent_req.rate;
+			return 0;
+		}
+		parent_req = (struct clk_rate_request){ };
 	}
 
 	p2 = clk_hw_get_parent_by_index(hw, 3);

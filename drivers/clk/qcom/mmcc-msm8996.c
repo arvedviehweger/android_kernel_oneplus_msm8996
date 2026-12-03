@@ -107,13 +107,6 @@ static int vdd_gfx_pro_corner[] = {
 
 static DEFINE_VDD_REGULATORS(vdd_gfx_pro, VDD_GFX_MAX, 2, vdd_gfx_pro_corner);
 
-/*
- * The 821 GFX3D runs from mmpll2/mmpll8 only for now (ping-pong like the
- * 4.4 mux_div). 624/652.8 MHz come from mmpll9 on 4.4; its PLL voltage
- * votes are not compared yet, so the rate stays at or below 560 MHz.
- */
-#define GFX3D_PRO_MAX_RATE	560000000
-
 static int vdd_mmpll4_levels[] = {
 	RPM_REGULATOR_CORNER_NONE, 0,
 	RPM_REGULATOR_CORNER_SVS_KRAIT, 1800000,
@@ -668,7 +661,11 @@ static struct clk_alpha_pll_postdiv mmpll8 = {
 	},
 };
 
-/* Initial configuration for 1248MHz rate */
+/*
+ * Initial configuration for 1248MHz rate. The post divider is fixed at 2
+ * like 4.4 (mmpll9 post_div_config 0x100, mmpll9_postdiv_clk div 2; live
+ * 4.4: USER_CTL 0x101, CONFIG_CTL 0x4289), so mmpll9 gives 624 MHz.
+ */
 static const struct alpha_pll_config mmpll9_config = {
 	.l = 0x41,
 	.config_ctl_val = 0x4289,
@@ -677,6 +674,8 @@ static const struct alpha_pll_config mmpll9_config = {
 	.alpha_en_mask = BIT(24),
 	.vco_val = 0x0 << 20,
 	.vco_mask = 0x3 << 20,
+	.post_div_val = 0x1 << 8,
+	.post_div_mask = 0xf << 8,
 	.main_output_mask = 0x1,
 };
 
@@ -691,23 +690,33 @@ static struct clk_alpha_pll mmpll9_early = {
 		.parent_names = (const char *[]){ "bi_tcxo" },
 		.num_parents = 1,
 		.ops = &clk_alpha_pll_ops,
-		VDD_DIG_FMAX_MAP2(LOWER, 652000000, NOMINAL, 1305600000),
+		/*
+		 * 4.4 msm_mmsscc_8996_pro_fixup: mmpll9 votes vdd_mmpll4
+		 * (mmpll4_dig + mmpll4_analog), so 1248/1305.6 MHz is NOMINAL
+		 */
+		VDD_MMPLL4_FMAX_MAP4(LOWER, 652800000, LOW, 652800000,
+				     NOMINAL, 1305600000, HIGH, 1305600000),
 	},
+};
+
+/* 4.4 mmpll9_postdiv_clk: div 2 only (min_div = max_div = 2) */
+static const struct clk_div_table mmpll9_postdiv_table[] = {
+	{ 0x1, 2 },
+	{ }
 };
 
 static struct clk_alpha_pll_postdiv mmpll9 = {
 	.offset = 0x4200,
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_DEFAULT],
 	.width = 2,
+	.post_div_table = mmpll9_postdiv_table,
+	.num_post_div = ARRAY_SIZE(mmpll9_postdiv_table) - 1,
 	.clkr.hw.init = &(struct clk_init_data){
 		.name = "mmpll9",
 		.parent_names = (const char *[]){ "mmpll9_early" },
 		.num_parents = 1,
 		.ops = &clk_alpha_pll_postdiv_ops,
 		.flags = CLK_SET_RATE_PARENT,
-		VDD_MMPLL4_FMAX_MAP3(LOWER, 624000000,
-				     NOMINAL, 921600000,
-				     HIGH, 1248000000),
 	},
 };
 
@@ -3668,9 +3677,10 @@ static int gpucc_msm8996_set_vdd_class(int gpuver)
 		clk_data->rate_max[VDD_GFX_SUPER_TURBO] = 652800000;
 		vdd_gpu_mx.num_levels = VDD_MX_TURBO + 1;
 		/*
-		 * 4.4 parity (gfx3d_clk_src_v2): mmpll2/mmpll8 ping-pong
-		 * without mmpll0, vdd_gfx voted together with vdd_mx, and no
-		 * RPM GPU message (4.4 sends it for gpucc-8996-v3 only).
+		 * 4.4 parity (gfx3d_clk_src_v2): mmpll9/2 for 624/652.8 MHz,
+		 * mmpll2/mmpll8 ping-pong below, no mmpll0, vdd_gfx voted
+		 * together with vdd_mx, and no RPM GPU message (4.4 sends it
+		 * for gpucc-8996-v3 only).
 		 */
 		clk_data->ops = &clk_gfx3d_pingpong_ops;
 		clk_data->vdd_class = &vdd_gfx_pro;
@@ -3806,17 +3816,14 @@ static int gpucc_msm8996_probe(struct platform_device *pdev)
 		ret = clk_notifier_register(gfx3d_clk_src.clkr.hw.clk,
 					    &gfx3d_clk_src.clk_nb);
 
-	if (gpu_version == GPUCC_MSM8996_PRO) {
-		/*
-		 * mmpll2 is one of the two ping-pong PLLs here: holding it on
-		 * would let a rate change reprogram it under a running RCG
-		 * (run 7: the RCG hung switching to a PLL that was off).
-		 */
-		clk_hw_set_rate_range(&gfx3d_clk_src.clkr.hw, 0,
-				      GFX3D_PRO_MAX_RATE);
-	} else {
+	/*
+	 * msm8996pro: mmpll2 is one of the two ping-pong PLLs, holding it on
+	 * would let a rate change reprogram it under a running RCG (run 7:
+	 * the RCG hung switching to a PLL that was off). The GFX3D rate is
+	 * capped by its vdd_gfx_pro table (652.8 MHz, SUPER_TURBO).
+	 */
+	if (gpu_version != GPUCC_MSM8996_PRO)
 		clk_prepare_enable(mmpll2.clkr.hw.clk);
-	}
 
 	dev_info(&pdev->dev, "Registered GPUCC clocks.\n");
 
