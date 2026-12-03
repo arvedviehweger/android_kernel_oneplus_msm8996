@@ -11,6 +11,7 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/module.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <linux/usb/usb_ctrl_qti.h>
@@ -824,3 +825,20 @@ void gqti_ctrl_cleanup(void)
 	}
 	qti_ctrl_debugfs_exit();
 }
+
+/*
+ * On the 4.4 kernel gqti_ctrl_init() was called from usb_rmnet_init()
+ * (f_rmnet.c, module_init). f_rmnet is not ported, so register the
+ * control devices from here at the same initcall level.
+ */
+static int __init usb_qti_ctrl_init(void)
+{
+	return gqti_ctrl_init();
+}
+module_init(usb_qti_ctrl_init);
+
+static void __exit usb_qti_ctrl_exit(void)
+{
+	gqti_ctrl_cleanup();
+}
+module_exit(usb_qti_ctrl_exit);

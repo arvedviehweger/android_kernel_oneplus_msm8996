@@ -247,6 +247,9 @@ config USB_F_GSI
 config USB_F_QDSS
 	tristate
 
+config USB_F_QTI_CTRL
+	bool
+
 # this first set of drivers all depend on bulk-capable hardware.
 
 config USB_CONFIGFS
@@ -601,6 +604,18 @@ config USB_CONFIGFS_F_GSI
 	  MBIM, and CDC ECM. The function is configurable when instantiating
 	  through ConfigFS. This driver can be used instead of the standard
 	  implementations in case your hardware supports this.
+
+config USB_CONFIGFS_QTI_CTRL
+	bool "QTI RmNet/DPL control devices"
+	depends on USB_CONFIGFS
+	select USB_F_QTI_CTRL
+	help
+	  Registers the /dev/rmnet_ctrl and /dev/dpl_ctrl character devices
+	  of the QTI control transport (u_ctrl_qti) that the vendor dataqti
+	  daemon opens. On the 4.4 kernel they came with
+	  USB_CONFIGFS_RMNET_BAM (f_rmnet). The f_rmnet function and its
+	  BAM2BAM IPA data path are not ported; the devices behave as on 4.4
+	  while no rmnet function is bound (line state 0, EP_LOOKUP -EAGAIN).
 
 config USB_CONFIGFS_F_QDSS
 	bool "USB QDSS function"

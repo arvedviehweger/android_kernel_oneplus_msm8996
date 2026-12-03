@@ -18,17 +18,15 @@
 #include <linux/wait.h>
 #include <linux/workqueue.h>
 
+#include "f_qdss.h"
+
 struct rmnet_ctrl_pkt {
 	void	*buf;
 	int	len;
 	struct list_head	list;
 };
 
-enum qti_port_type {
-	QTI_PORT_RMNET,
-	QTI_PORT_DPL,
-	QTI_NUM_PORTS
-};
+/* enum qti_port_type moved to f_qdss.h in the 4.14 tree (same values) */
 
 
 struct grmnet {
