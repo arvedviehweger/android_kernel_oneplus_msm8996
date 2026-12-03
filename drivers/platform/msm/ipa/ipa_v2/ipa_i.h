@@ -1232,8 +1232,6 @@ struct ipa_context {
 	bool ipa_uc_monitor_holb;
 
 	/* Must always be the last entries */
-	dma_addr_t sps_dma_addr;
-	void* sps_mempool;
 };
 
 /**
