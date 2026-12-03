@@ -30,7 +30,11 @@ static unsigned int rome_legacy_mask = WMI_ROME_SKIP_ADAPT_DWELL |
 				       WMI_ROME_SKIP_VDEV_HT_VHT_IE |
 				       WMI_ROME_SKIP_DEFAULT_SCAN_IE |
 				       WMI_ROME_SKIP_ACTION_OUI |
-				       WMI_ROME_SKIP_SCAN_EXT;
+				       WMI_ROME_SKIP_SCAN_EXT |
+				       WMI_ROME_SKIP_RANDOM_MAC |
+				       WMI_ROME_SKIP_APF_MCAST |
+				       WMI_ROME_SKIP_SCAN_TLV |
+				       WMI_ROME_SKIP_SCAN_EVENTS;
 
 bool wmi_rome_legacy_skip(struct wmi_unified *wmi_handle, uint32_t bit)
 {
@@ -2857,6 +2861,16 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	uint16_t extraie_len_with_pad = 0;
 	uint8_t phymode_roundup = 0;
 	struct probe_req_whitelist_attr *ie_whitelist = &params->ie_whitelist;
+	/*
+	 * Legacy ROME: the cld2 layout, without the 6 GHz dwell / start
+	 * offset words at the end of the fixed param and without the
+	 * phymode TLV, which qcacld-2.0 never sent.
+	 */
+	bool rome_layout = wmi_rome_legacy_skip(wmi_handle,
+						WMI_ROME_SKIP_SCAN_TLV);
+	size_t fixed_len = rome_layout ?
+		offsetof(wmi_start_scan_cmd_fixed_param,
+			 dwell_time_active_6ghz) : sizeof(*cmd);
 
 	/* Length TLV placeholder for array of uint32_t */
 	len += WMI_TLV_HDR_SIZE;
@@ -2892,6 +2906,10 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 					sizeof(uint32_t));
 	len += phymode_roundup;
 
+	if (rome_layout)
+		len -= (sizeof(*cmd) - fixed_len) + WMI_TLV_HDR_SIZE +
+			phymode_roundup;
+
 	/* Allocate the memory */
 	wmi_buf = wmi_buf_alloc(wmi_handle, len);
 	if (!wmi_buf) {
@@ -2903,8 +2921,7 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	cmd = (wmi_start_scan_cmd_fixed_param *) buf_ptr;
 	WMITLV_SET_HDR(&cmd->tlv_header,
 		       WMITLV_TAG_STRUC_wmi_start_scan_cmd_fixed_param,
-		       WMITLV_GET_STRUCT_TLVLEN
-			       (wmi_start_scan_cmd_fixed_param));
+		       fixed_len - WMI_TLV_HDR_SIZE);
 
 	cmd->scan_id = params->scan_id;
 	cmd->scan_req_id = params->scan_req_id;
@@ -2914,6 +2931,17 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	copy_scan_event_cntrl_flags(cmd, params);
 	if (wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_ADAPT_DWELL))
 		cmd->scan_ctrl_flags &= ~WMI_SCAN_DWELL_MODE_MASK;
+	if (wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_RANDOM_MAC))
+		cmd->scan_ctrl_flags &= ~(WMI_SCAN_ADD_SPOOFED_MAC_IN_PROBE_REQ |
+					  WMI_SCAN_RANDOM_SEQ_NO_IN_PROBE_REQ);
+	if (wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_SCAN_EVENTS))
+		cmd->notify_scan_events &= (WMI_SCAN_EVENT_STARTED |
+					    WMI_SCAN_EVENT_COMPLETED |
+					    WMI_SCAN_EVENT_FOREIGN_CHANNEL |
+					    WMI_SCAN_EVENT_DEQUEUED |
+					    WMI_SCAN_EVENT_PREEMPTED |
+					    WMI_SCAN_EVENT_START_FAILED |
+					    WMI_SCAN_EVENT_RESTARTED);
 
 	cmd->dwell_time_active = params->dwell_time_active;
 	cmd->dwell_time_active_2g = params->dwell_time_active_2g;
@@ -2937,7 +2965,8 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 		cmd->dwell_time_active_2g = 0;
 	}
 
-	if (params->scan_random.randomize)
+	if (params->scan_random.randomize &&
+	    !wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_RANDOM_MAC))
 		wmi_copy_scan_random_mac(params->scan_random.mac_addr,
 					 params->scan_random.mac_mask,
 					 &cmd->mac_addr,
@@ -2948,7 +2977,11 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 					    &cmd->num_vendor_oui,
 					    ie_whitelist);
 
-	buf_ptr += sizeof(*cmd);
+	WMI_LOGD("scan flags 0x%x ext 0x%x events 0x%x fixed %zu len %zu",
+		 cmd->scan_ctrl_flags, cmd->scan_ctrl_flags_ext,
+		 cmd->notify_scan_events, fixed_len, len);
+
+	buf_ptr += fixed_len;
 	tmp_ptr = (uint32_t *) (buf_ptr + WMI_TLV_HDR_SIZE);
 	for (i = 0; i < params->chan_list.num_chan; ++i)
 		tmp_ptr[i] = params->chan_list.chan[i].freq;
@@ -3013,7 +3046,9 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 	}
 
 	/* Add phy mode TLV if it's a wide band scan */
-	if (params->scan_f_wide_band) {
+	if (rome_layout) {
+		/* cld2 layout: no phymode TLV */
+	} else if (params->scan_f_wide_band) {
 		WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_BYTE, phymode_roundup);
 		buf_ptr = (uint8_t *) (buf_ptr + WMI_TLV_HDR_SIZE);
 		for (i = 0; i < params->chan_list.num_chan; ++i)
@@ -14575,6 +14610,9 @@ QDF_STATUS send_enable_enhance_multicast_offload_tlv(
 	QDF_STATUS status;
 	wmi_buf_t buf;
 	wmi_config_enhanced_mcast_filter_cmd_fixed_param *cmd;
+
+	if (wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_APF_MCAST))
+		return QDF_STATUS_SUCCESS;
 
 	buf = wmi_buf_alloc(wmi_handle, sizeof(*cmd));
 	if (!buf) {
