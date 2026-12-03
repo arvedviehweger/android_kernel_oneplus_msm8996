@@ -34,7 +34,10 @@ static unsigned int rome_legacy_mask = WMI_ROME_SKIP_ADAPT_DWELL |
 				       WMI_ROME_SKIP_RANDOM_MAC |
 				       WMI_ROME_SKIP_APF_MCAST |
 				       WMI_ROME_SKIP_SCAN_TLV |
-				       WMI_ROME_SKIP_SCAN_EVENTS;
+				       WMI_ROME_SKIP_SCAN_EVENTS |
+				       WMI_ROME_SKIP_CHAN_EXT |
+				       WMI_ROME_SKIP_SCAN_EXT_ELEM |
+				       WMI_ROME_SKIP_SCAN_MBO_QCN;
 
 bool wmi_rome_legacy_skip(struct wmi_unified *wmi_handle, uint32_t bit)
 {
@@ -2763,6 +2766,52 @@ static inline void copy_scan_event_cntrl_flags(
 		param->adaptive_dwell_time_mode);
 }
 
+/*
+ * wmi_rome_filter_scan_ies() - drop scan IEs qcacld-2.0 era ROME never got:
+ * extension elements (255, e.g. FILS request params) and the MBO-OCE
+ * (50:6f:9a:16) / QCN (8c:fd:f0) vendor IEs. Works in place, returns the
+ * new length.
+ */
+static uint32_t wmi_rome_filter_scan_ies(wmi_unified_t wmi_handle,
+					 uint8_t *ie, uint32_t len)
+{
+	bool ext = wmi_rome_legacy_skip(wmi_handle,
+					WMI_ROME_SKIP_SCAN_EXT_ELEM);
+	bool mbo = wmi_rome_legacy_skip(wmi_handle,
+					WMI_ROME_SKIP_SCAN_MBO_QCN);
+	uint32_t in = 0, out = 0;
+
+	if (!ext && !mbo)
+		return len;
+
+	while (in + 2 <= len) {
+		uint8_t id = ie[in];
+		uint32_t elen = ie[in + 1] + 2;
+		bool drop = false;
+
+		if (in + elen > len)
+			break;
+		if (ext && id == 255)
+			drop = true;
+		if (mbo && id == 221 && elen >= 6 &&
+		    ((ie[in + 2] == 0x50 && ie[in + 3] == 0x6f &&
+		      ie[in + 4] == 0x9a && ie[in + 5] == 0x16) ||
+		     (ie[in + 2] == 0x8c && ie[in + 3] == 0xfd &&
+		      ie[in + 4] == 0xf0)))
+			drop = true;
+		if (!drop) {
+			if (out != in)
+				qdf_mem_move(ie + out, ie + in, elen);
+			out += elen;
+		}
+		in += elen;
+	}
+	if (out < len)
+		qdf_mem_zero(ie + out, len - out);
+
+	return out;
+}
+
 /* scan_copy_ie_buffer() - Copy scan ie_data */
 static inline void scan_copy_ie_buffer(uint8_t *buf_ptr,
 				struct scan_req_params *params)
@@ -3040,8 +3089,16 @@ static QDF_STATUS send_scan_start_cmd_tlv(wmi_unified_t wmi_handle,
 
 	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_BYTE, extraie_len_with_pad);
 	if (params->extraie.len)
+	{
 		scan_copy_ie_buffer(buf_ptr + WMI_TLV_HDR_SIZE,
 			     params);
+		cmd->ie_len = wmi_rome_filter_scan_ies(wmi_handle,
+					buf_ptr + WMI_TLV_HDR_SIZE,
+					params->extraie.len);
+		WMI_LOGD("scan ie_len %u after ROME filter", cmd->ie_len);
+		QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_WMI, QDF_TRACE_LEVEL_DEBUG,
+				   buf_ptr + WMI_TLV_HDR_SIZE, cmd->ie_len);
+	}
 
 	buf_ptr += WMI_TLV_HDR_SIZE + extraie_len_with_pad;
 
@@ -3181,7 +3238,8 @@ static QDF_STATUS send_scan_chan_list_cmd_tlv(wmi_unified_t wmi_handle,
 			       (wmi_scan_chan_list_cmd_fixed_param));
 
 	cmd->num_scan_chans = chan_list->num_scan_chans;
-	if (chan_list->max_bw_support_present)
+	if (chan_list->max_bw_support_present &&
+	    !wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_CHAN_EXT))
 		cmd->flags |= CHANNEL_MAX_BANDWIDTH_VALID;
 
 	WMITLV_SET_HDR((buf_ptr + sizeof(wmi_scan_chan_list_cmd_fixed_param)),
@@ -3204,6 +3262,21 @@ static QDF_STATUS send_scan_chan_list_cmd_tlv(wmi_unified_t wmi_handle,
 		chan_info->reg_info_1 = tchan_info->reg_info_1;
 		chan_info->reg_info_2 = tchan_info->reg_info_2;
 
+		/* cld2 on 4.4: passive only for DFS, no max bandwidth */
+		if (!(cmd->flags & CHANNEL_MAX_BANDWIDTH_VALID) &&
+		    wmi_rome_legacy_skip(wmi_handle, WMI_ROME_SKIP_CHAN_EXT)) {
+			chan_info->info &= ~(1 << WMI_CHAN_FLAG_DFS);
+			WMI_SET_CHANNEL_MAX_BANDWIDTH(chan_info, 0);
+		}
+		WMI_LOGD("chan %u mode %u info 0x%08x maxpwr %u regpwr %u class %u maxbw %u ri1 0x%08x ri2 0x%08x",
+			 chan_info->mhz, WMI_GET_CHANNEL_MODE(chan_info),
+			 chan_info->info,
+			 WMI_GET_CHANNEL_MAX_TX_POWER(chan_info),
+			 WMI_GET_CHANNEL_REG_POWER(chan_info),
+			 WMI_GET_CHANNEL_REG_CLASSID(chan_info),
+			 WMI_GET_CHANNEL_MAX_BANDWIDTH(chan_info),
+			 chan_info->reg_info_1, chan_info->reg_info_2);
+
 		/*TODO: Set WMI_SET_CHANNEL_MIN_POWER */
 		/*TODO: Set WMI_SET_CHANNEL_ANTENNA_MAX */
 		/*TODO: WMI_SET_CHANNEL_REG_CLASSID */
@@ -3212,6 +3285,8 @@ static QDF_STATUS send_scan_chan_list_cmd_tlv(wmi_unified_t wmi_handle,
 	}
 	cmd->pdev_id = wmi_handle->ops->convert_pdev_id_host_to_target(
 							chan_list->pdev_id);
+	WMI_LOGD("chan list: %u chans flags 0x%x", cmd->num_scan_chans,
+		 cmd->flags);
 
 	wmi_mtrace(WMI_SCAN_CHAN_LIST_CMDID, NO_SESSION, 0);
 	qdf_status = wmi_unified_cmd_send(wmi_handle,
@@ -10388,6 +10463,10 @@ send_pdev_set_regdomain_cmd_tlv(wmi_unified_t wmi_handle,
 	cmd->dfs_domain = param->dfsDomain;
 	cmd->pdev_id = wmi_handle->ops->convert_pdev_id_host_to_target(
 							param->pdev_id);
+	WMI_LOGD("set regdomain: rd 0x%x rd2g 0x%x rd5g 0x%x ctl2g 0x%x ctl5g 0x%x dfs %u",
+		 cmd->reg_domain, cmd->reg_domain_2G, cmd->reg_domain_5G,
+		 cmd->conformance_test_limit_2G,
+		 cmd->conformance_test_limit_5G, cmd->dfs_domain);
 
 	wmi_mtrace(WMI_PDEV_SET_REGDOMAIN_CMDID, NO_SESSION, 0);
 	if (wmi_unified_cmd_send(wmi_handle, buf, len,

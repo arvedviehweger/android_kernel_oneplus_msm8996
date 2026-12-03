@@ -1972,6 +1972,9 @@ void wmi_extscan_attach_tlv(struct wmi_unified *wmi_handle);
 #define WMI_ROME_SKIP_APF_MCAST		0x40 /* BPF active mode, enh. mcast */
 #define WMI_ROME_SKIP_SCAN_TLV		0x80 /* scan cmd in the cld2 layout */
 #define WMI_ROME_SKIP_SCAN_EVENTS	0x100 /* only the cld2 scan event mask */
+#define WMI_ROME_SKIP_CHAN_EXT		0x200 /* chan list: no DFS flag, no max bw */
+#define WMI_ROME_SKIP_SCAN_EXT_ELEM	0x400 /* scan IEs: drop element 255 */
+#define WMI_ROME_SKIP_SCAN_MBO_QCN	0x800 /* scan IEs: drop MBO-OCE, QCN */
 bool wmi_rome_legacy_skip(struct wmi_unified *wmi_handle, uint32_t bit);
 #else
 static inline void wmi_extscan_attach_tlv(struct wmi_unified *wmi_handle)
