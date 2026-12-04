@@ -967,7 +967,13 @@ static int add_opp(struct clk_hw *hw, struct device *cpudev,
 			return -EINVAL;
 		}
 
-		uv = voltspec->vdd_uv[level];
+		/*
+		 * vdd_uv[] holds CPR corners here. As on 4.4, the OPP gets
+		 * the corner ceiling voltage in uV (thermal-engine's cluster
+		 * voltage plan reads it through msm_thermal).
+		 */
+		uv = regulator_list_corner_voltage(voltspec->regulator[0],
+						   voltspec->vdd_uv[level]);
 		if (uv < 0) {
 			pr_warn("clock-cpu: no uv for %lu.\n", rate);
 			return -EINVAL;

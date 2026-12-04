@@ -490,6 +490,17 @@ config GENERIC_ADC_THERMAL
 	  to this driver. This driver reports the temperature by reading ADC
 	  channel and converts it to temperature based on lookup table.
 
+config MSM_THERMAL_COMPAT
+	bool "msm_thermal userspace interface for the vendor thermal-engine"
+	depends on THERMAL && CPU_FREQ && PM_OPP
+	help
+	  The 4.4 msm_thermal interfaces the vendor thermal-engine of the
+	  OnePlus 3/3T uses: the tsens_tz_sensorN/<name>_therm sensor zones
+	  in 4.4 units, /sys/module/msm_thermal/{sensor_info,cluster_info}
+	  and /dev/msm_thermal_query (cluster frequency/voltage plan and
+	  frequency limits). Without them thermal-engine rejects all of its
+	  rules and never limits the GPU or the CPU clusters.
+
 config THERMAL_TSENS
 	tristate "Qualcomm Technologies Inc. TSENS Temperature driver"
 	depends on THERMAL
