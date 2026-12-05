@@ -554,13 +554,11 @@ static int topology_ctl_handler(struct ctl_table *ctl, int write,
 		len = strnlen(buf, ARRAY_SIZE(buf));
 		if (len > *lenp)
 			len = *lenp;
-		if (copy_to_user(buffer, buf, len))
-			return -EFAULT;
+		memcpy(buffer, buf, len);
 		goto out;
 	}
 	len = *lenp;
-	if (copy_from_user(buf, buffer, len > sizeof(buf) ? sizeof(buf) : len))
-		return -EFAULT;
+	memcpy(buf, buffer, len > sizeof(buf) ? sizeof(buf) : len);
 	if (buf[0] != '0' && buf[0] != '1')
 		return -EINVAL;
 	mutex_lock(&smp_cpu_state_mutex);

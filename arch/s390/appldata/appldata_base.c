@@ -217,13 +217,11 @@ appldata_timer_handler(struct ctl_table *ctl, int write,
 		len = strnlen(buf, ARRAY_SIZE(buf));
 		if (len > *lenp)
 			len = *lenp;
-		if (copy_to_user(buffer, buf, len))
-			return -EFAULT;
+		memcpy(buffer, buf, len);
 		goto out;
 	}
 	len = *lenp;
-	if (copy_from_user(buf, buffer, len > sizeof(buf) ? sizeof(buf) : len))
-		return -EFAULT;
+	memcpy(buf, buffer, len > sizeof(buf) ? sizeof(buf) : len);
 	spin_lock(&appldata_timer_lock);
 	if (buf[0] == '1')
 		__appldata_vtimer_setup(APPLDATA_ADD_TIMER);
@@ -258,13 +256,11 @@ appldata_interval_handler(struct ctl_table *ctl, int write,
 		len = sprintf(buf, "%i\n", appldata_interval);
 		if (len > *lenp)
 			len = *lenp;
-		if (copy_to_user(buffer, buf, len))
-			return -EFAULT;
+		memcpy(buffer, buf, len);
 		goto out;
 	}
 	len = *lenp;
-	if (copy_from_user(buf, buffer, len > sizeof(buf) ? sizeof(buf) : len))
-		return -EFAULT;
+	memcpy(buf, buffer, len > sizeof(buf) ? sizeof(buf) : len);
 	interval = 0;
 	sscanf(buf, "%i", &interval);
 	if (interval <= 0)
@@ -325,18 +321,12 @@ appldata_generic_handler(struct ctl_table *ctl, int write,
 		len = strnlen(buf, ARRAY_SIZE(buf));
 		if (len > *lenp)
 			len = *lenp;
-		if (copy_to_user(buffer, buf, len)) {
-			module_put(ops->owner);
-			return -EFAULT;
-		}
+		memcpy(buffer, buf, len);
 		goto out;
 	}
 	len = *lenp;
-	if (copy_from_user(buf, buffer,
-			   len > sizeof(buf) ? sizeof(buf) : len)) {
-		module_put(ops->owner);
-		return -EFAULT;
-	}
+	memcpy(buf, buffer,
+			   len > sizeof(buf) ? sizeof(buf) : len);
 
 	mutex_lock(&appldata_ops_mutex);
 	if ((buf[0] == '1') && (ops->active == 0)) {

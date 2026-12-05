@@ -284,9 +284,8 @@ static int cmm_pages_handler(struct ctl_table *ctl, int write,
 
 	if (write) {
 		len = *lenp;
-		if (copy_from_user(buf, buffer,
-				   len > sizeof(buf) ? sizeof(buf) : len))
-			return -EFAULT;
+		memcpy(buf, buffer,
+				   len > sizeof(buf) ? sizeof(buf) : len);
 		buf[sizeof(buf) - 1] = '\0';
 		cmm_skip_blanks(buf, &p);
 		nr = simple_strtoul(p, &p, 0);
@@ -302,8 +301,7 @@ static int cmm_pages_handler(struct ctl_table *ctl, int write,
 		len = sprintf(buf, "%ld\n", nr);
 		if (len > *lenp)
 			len = *lenp;
-		if (copy_to_user(buffer, buf, len))
-			return -EFAULT;
+		memcpy(buffer, buf, len);
 	}
 	*lenp = len;
 	*ppos += len;

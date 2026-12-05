@@ -47,7 +47,7 @@ static void frv_change_dcache_mode(unsigned long newmode)
  * handle requests to dynamically switch the write caching mode delivered by /proc
  */
 static int procctl_frv_cachemode(struct ctl_table *table, int write,
-				 void __user *buffer, size_t *lenp,
+				 void *buffer, size_t *lenp,
 				 loff_t *ppos)
 {
 	unsigned long hsr0;
@@ -61,8 +61,7 @@ static int procctl_frv_cachemode(struct ctl_table *table, int write,
 		if (len <= 1 || len > sizeof(buff) - 1)
 			return -EINVAL;
 
-		if (copy_from_user(buff, buffer, len) != 0)
-			return -EFAULT;
+		memcpy(buff, buffer, len);
 
 		if (buff[len - 1] == '\n')
 			buff[len - 1] = '\0';
@@ -107,8 +106,7 @@ static int procctl_frv_cachemode(struct ctl_table *table, int write,
 	if (len > *lenp)
 		len = *lenp;
 
-	if (copy_to_user(buffer, buff, len) != 0)
-		return -EFAULT;
+	memcpy(buffer, buff, len);
 
 	*lenp = len;
 	*ppos = len;
@@ -122,7 +120,7 @@ static int procctl_frv_cachemode(struct ctl_table *table, int write,
  */
 #ifdef CONFIG_MMU
 static int procctl_frv_pin_cxnr(struct ctl_table *table, int write,
-				void __user *buffer, size_t *lenp,
+				void *buffer, size_t *lenp,
 				loff_t *ppos)
 {
 	pid_t pid;
@@ -136,8 +134,7 @@ static int procctl_frv_pin_cxnr(struct ctl_table *table, int write,
 		if (len <= 1 || len > sizeof(buff) - 1)
 			return -EINVAL;
 
-		if (copy_from_user(buff, buffer, len) != 0)
-			return -EFAULT;
+		memcpy(buff, buffer, len);
 
 		if (buff[len - 1] == '\n')
 			buff[len - 1] = '\0';
@@ -161,8 +158,7 @@ static int procctl_frv_pin_cxnr(struct ctl_table *table, int write,
 	if (len > *lenp)
 		len = *lenp;
 
-	if (copy_to_user(buffer, buff, len) != 0)
-		return -EFAULT;
+	memcpy(buffer, buff, len);
 
 	*lenp = len;
 	*ppos = len;

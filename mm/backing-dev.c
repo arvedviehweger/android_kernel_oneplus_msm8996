@@ -1093,7 +1093,7 @@ out:
 EXPORT_SYMBOL(wait_iff_congested);
 
 int pdflush_proc_obsolete(struct ctl_table *table, int write,
-			void __user *buffer, size_t *lenp, loff_t *ppos)
+			void *buffer, size_t *lenp, loff_t *ppos)
 {
 	char kbuf[] = "0\n";
 
@@ -1102,12 +1102,11 @@ int pdflush_proc_obsolete(struct ctl_table *table, int write,
 		return 0;
 	}
 
-	if (copy_to_user(buffer, kbuf, sizeof(kbuf)))
-		return -EFAULT;
+	memcpy(buffer, kbuf, sizeof(kbuf));
 	pr_warn_once("%s exported in /proc is scheduled for removal\n",
 		     table->procname);
 
 	*lenp = 2;
 	*ppos += *lenp;
-	return 2;
+	return 0;
 }
