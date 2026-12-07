@@ -237,8 +237,13 @@ static int ion_legacy_handle_get(struct ion_legacy_client *client,
 	mutex_lock(&client->lock);
 	handle = ion_legacy_find_buf(client, dmabuf);
 	if (handle) {
-		handle->refcount++;
-		id = handle->id;
+		/* Match the 4.4 ion_handle_get_check_overflow() protection. */
+		if (handle->refcount + 1 == 0) {
+			id = -EOVERFLOW;
+		} else {
+			handle->refcount++;
+			id = handle->id;
+		}
 		mutex_unlock(&client->lock);
 		dma_buf_put(dmabuf);
 		return id;
