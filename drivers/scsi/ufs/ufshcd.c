@@ -37,6 +37,7 @@
  * license terms, and distributes only under these terms.
  */
 
+#include <asm/unaligned.h>
 #include <linux/async.h>
 #include <scsi/ufs/ioctl.h>
 #include <linux/devfreq.h>
@@ -3841,6 +3842,147 @@ static bool ufshcd_query_write_allowed(struct ufs_hba *hba,
 	return false;
 }
 
+/*
+ * Write windows for installing an OS from recovery (ufs_guard_win=).
+ * LUN 3/4 are read-only (stage 3b). A RAM-booted recovery can open exact
+ * ranges of them on its command line, in 512-byte sectors as in sysfs:
+ *   ufs_guard_win=4:378960+131072,4:641104+6160384   (boot + system)
+ * Only plain data writes (WRITE 6/10/12/16) and UNMAP whose ranges lie
+ * completely inside a window are let through. Everything else on these
+ * LUNs (aboot, tz, rpm, hyp, devinfo, recovery ...) stays read-only, as do
+ * LUN 1/2, FORMAT UNIT, WRITE BUFFER, SANITIZE and every query write.
+ * Without the parameter nothing changes. Ignored with ufs_guard_ro.
+ */
+#define UFS_GUARD_MAX_WIN	4
+#define UFS_GUARD_UNMAP_DESCS	8
+
+struct ufs_guard_win {
+	u8 lun;
+	u64 start;	/* logical blocks (4 KiB) */
+	u64 end;	/* exclusive */
+};
+
+static struct ufs_guard_win ufs_guard_wins[UFS_GUARD_MAX_WIN];
+static int ufs_guard_nwins;
+
+static int __init ufs_guard_win_setup(char *str)
+{
+	while (*str && ufs_guard_nwins < UFS_GUARD_MAX_WIN) {
+		unsigned long lun;
+		u64 start, size;
+		char *end;
+
+		lun = simple_strtoul(str, &end, 10);
+		if (*end != ':')
+			break;
+		start = simple_strtoull(end + 1, &end, 10);
+		if (*end != '+')
+			break;
+		size = simple_strtoull(end + 1, &end, 10);
+		if ((lun == 3 || lun == 4) && size && !(start & 7) &&
+		    !(size & 7) && start + size > start) {
+			ufs_guard_wins[ufs_guard_nwins].lun = lun;
+			ufs_guard_wins[ufs_guard_nwins].start = start >> 3;
+			ufs_guard_wins[ufs_guard_nwins].end = (start + size) >> 3;
+			ufs_guard_nwins++;
+		} else {
+			pr_err("ufs_write_guard: window %lu:%llu+%llu rejected\n",
+			       lun, start, size);
+		}
+		if (*end != ',')
+			break;
+		str = end + 1;
+	}
+	return 1;
+}
+__setup("ufs_guard_win=", ufs_guard_win_setup);
+
+/* pure: is [lba, lba+nblk) completely inside one window of this LUN? */
+static bool ufs_guard_in_win(const struct ufs_guard_win *w, int n, u8 lun,
+			     u64 lba, u64 nblk)
+{
+	u64 end = lba + nblk;
+	int i;
+
+	if (!nblk || end < lba)
+		return false;
+	for (i = 0; i < n; i++)
+		if (w[i].lun == lun && lba >= w[i].start && end <= w[i].end)
+			return true;
+	return false;
+}
+
+/* pure: LBA and block count of a plain data write CDB */
+static bool ufs_guard_cdb_write_range(const u8 *cdb, u64 *lba, u64 *nblk)
+{
+	switch (cdb[0]) {
+	case WRITE_6:
+		*lba = ((u64)(cdb[1] & 0x1f) << 16) | (cdb[2] << 8) | cdb[3];
+		*nblk = cdb[4] ? cdb[4] : 256;
+		return true;
+	case WRITE_10:
+		*lba = get_unaligned_be32(cdb + 2);
+		*nblk = get_unaligned_be16(cdb + 7);
+		return true;
+	case WRITE_12:
+		*lba = get_unaligned_be32(cdb + 2);
+		*nblk = get_unaligned_be32(cdb + 6);
+		return true;
+	case WRITE_16:
+		*lba = get_unaligned_be64(cdb + 2);
+		*nblk = get_unaligned_be32(cdb + 10);
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* pure: UNMAP parameter list (8 byte header, 16 byte descriptors) */
+static bool ufs_guard_unmap_in_win(const struct ufs_guard_win *w, int n,
+				   u8 lun, const u8 *buf, size_t len)
+{
+	u16 bdlen;
+	size_t i;
+
+	if (len < 8)
+		return false;
+	bdlen = get_unaligned_be16(buf + 2);
+	if (!bdlen || bdlen % 16 || bdlen > len - 8)
+		return false;
+	for (i = 0; i < bdlen / 16; i++) {
+		u64 lba = get_unaligned_be64(buf + 8 + 16 * i);
+		u32 nb = get_unaligned_be32(buf + 8 + 16 * i + 8);
+
+		if (nb && !ufs_guard_in_win(w, n, lun, lba, nb))
+			return false;
+	}
+	return true;
+}
+
+static bool ufs_guard_window_allows(struct scsi_cmnd *cmd, u8 lun)
+{
+	u8 op = cmd->cmnd[0];
+	u8 buf[8 + 16 * UFS_GUARD_UNMAP_DESCS];
+	u64 lba, nblk;
+	u16 plen;
+
+	if (ufs_guard_all_ro || ufs_guard_broken || !ufs_guard_nwins)
+		return false;
+	if (op == UNMAP) {
+		plen = get_unaligned_be16(cmd->cmnd + 7);
+		if (plen < 8 || plen > sizeof(buf) || scsi_bufflen(cmd) < plen)
+			return false;
+		if (scsi_sg_copy_to_buffer(cmd, buf, plen) != plen)
+			return false;
+		return ufs_guard_unmap_in_win(ufs_guard_wins, ufs_guard_nwins,
+					      lun, buf, plen);
+	}
+	if (!ufs_guard_cdb_write_range(cmd->cmnd, &lba, &nblk))
+		return false;
+	return ufs_guard_in_win(ufs_guard_wins, ufs_guard_nwins, lun, lba,
+				nblk);
+}
+
 static bool ufshcd_scsi_write_blocked(struct ufs_hba *hba,
 				      struct scsi_cmnd *cmd)
 {
@@ -3848,6 +3990,8 @@ static bool ufshcd_scsi_write_blocked(struct ufs_hba *hba,
 	u8 op = cmd->cmnd[0];
 
 	if (ufs_guard_scsi_ok(op, lun, ufs_guard_all_ro))
+		return false;
+	if (ufs_guard_window_allows(cmd, lun))
 		return false;
 
 	dev_err_ratelimited(hba->dev,
@@ -3923,6 +4067,68 @@ static int __init ufs_guard_selftest(void)
 			bad++;
 		}
 
+	{
+		/* boot (sde18) and system (sde20) as in sysfs, in 4 KiB blocks */
+		static const struct ufs_guard_win w[] = {
+			{ 4, 47370, 47370 + 16384 },
+			{ 4, 80138, 80138 + 770048 },
+		};
+		static const struct {
+			u8 lun;
+			u64 lba, nblk;
+			bool ok;
+		} t[] = {
+			{ 4, 80138, 1, true },
+			{ 4, 80138, 770048, true },
+			{ 4, 80138 + 770047, 1, true },
+			{ 4, 80138 - 1, 1, false },
+			{ 4, 80138 - 1, 2, false },
+			{ 4, 80138 + 770047, 2, false },
+			{ 4, 80138, 0, false },
+			{ 4, 47370, 16384, true },
+			{ 4, 47370 + 16384, 1, false },
+			{ 4, 47370 - 1, 1, false },
+			{ 4, 850186, 1, false },
+			{ 3, 80138, 1, false },
+			{ 1, 80138, 1, false },
+			{ 4, ~0ULL, 2, false },
+			{ 4, 80138, ~0ULL, false },
+		};
+		u8 cdb[16] = { WRITE_10, 0, 0, 0, 0, 0, 0, 0, 3, 0 };
+		u8 um[8 + 16 * 2] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+		u64 l, n;
+
+		for (i = 0; i < ARRAY_SIZE(t); i++)
+			if (ufs_guard_in_win(w, ARRAY_SIZE(w), t[i].lun,
+					     t[i].lba, t[i].nblk) != t[i].ok) {
+				pr_emerg("ufs_write_guard: self-test window %d FAILED\n", i);
+				bad++;
+			}
+		put_unaligned_be32(80138, cdb + 2);
+		if (!ufs_guard_cdb_write_range(cdb, &l, &n) || l != 80138 ||
+		    n != 3 || ufs_guard_cdb_write_range(
+				(const u8 [16]){ READ_10 }, &l, &n)) {
+			pr_emerg("ufs_write_guard: self-test CDB parse FAILED\n");
+			bad++;
+		}
+		/* UNMAP: one range inside, then a second one that spills out */
+		put_unaligned_be16(16, um + 2);
+		put_unaligned_be64(80138 + 10, um + 8);
+		put_unaligned_be32(20, um + 16);
+		if (!ufs_guard_unmap_in_win(w, ARRAY_SIZE(w), 4, um, 24)) {
+			pr_emerg("ufs_write_guard: self-test UNMAP inside FAILED\n");
+			bad++;
+		}
+		put_unaligned_be16(32, um + 2);
+		put_unaligned_be64(80138 + 770048 - 1, um + 24);
+		put_unaligned_be32(2, um + 32);
+		if (ufs_guard_unmap_in_win(w, ARRAY_SIZE(w), 4, um, 40) ||
+		    ufs_guard_unmap_in_win(w, ARRAY_SIZE(w), 4, um, 20)) {
+			pr_emerg("ufs_write_guard: self-test UNMAP outside FAILED\n");
+			bad++;
+		}
+	}
+
 	if (bad) {
 		ufs_guard_broken = true;
 		pr_emerg("ufs_write_guard: self-test FAILED (%d), refusing ALL UFS writes\n",
@@ -3931,6 +4137,11 @@ static int __init ufs_guard_selftest(void)
 		pr_info("ufs_write_guard: active, self-test passed (%zu query, %zu SCSI cases), boot LUNs 1/2 + LUN 3/4 read-only (stage 3b)%s\n",
 			ARRAY_SIZE(q), ARRAY_SIZE(c),
 			ufs_guard_all_ro ? ", ALL LUNs read-only (ufs_guard_ro)" : "");
+		for (i = 0; i < ufs_guard_nwins; i++)
+			pr_warn("ufs_write_guard: WRITE WINDOW LUN %u blocks %llu..%llu (ufs_guard_win)%s\n",
+				ufs_guard_wins[i].lun, ufs_guard_wins[i].start,
+				ufs_guard_wins[i].end - 1,
+				ufs_guard_all_ro ? ", ignored: ufs_guard_ro" : "");
 	}
 	return 0;
 }
