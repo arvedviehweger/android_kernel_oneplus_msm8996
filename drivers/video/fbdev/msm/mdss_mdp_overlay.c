@@ -3140,6 +3140,19 @@ static void mdss_mdp_overlay_pan_display(struct msm_fb_data_type *mfd)
 		goto iommu_disable;
 	}
 
+	if (!mfd->fb_table) {
+		/* mapped here, after the SMMU attach, like 4.4 */
+		mfd->fb_table = dma_buf_map_attachment(mfd->fb_attachment,
+				DMA_BIDIRECTIONAL);
+		if (IS_ERR_OR_NULL(mfd->fb_table)) {
+			ret = mfd->fb_table ? PTR_ERR(mfd->fb_table) : -ENOMEM;
+			mfd->fb_table = NULL;
+			pr_err("fb table mapping failed: %d\n", ret);
+			mdss_mdp_pipe_unmap(l_pipe);
+			goto iommu_disable;
+		}
+	}
+
 	buf_l = __mdp_overlay_buf_alloc(mfd, l_pipe);
 	if (!buf_l) {
 		pr_err("unable to allocate memory for fb buffer\n");

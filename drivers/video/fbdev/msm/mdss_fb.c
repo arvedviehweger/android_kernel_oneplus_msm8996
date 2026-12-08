@@ -2466,8 +2466,10 @@ void mdss_fb_free_fb_ion_memory(struct msm_fb_data_type *mfd)
 	if (mfd->mdp.fb_mem_get_iommu_domain && !(!mfd->fb_attachment ||
 		!mfd->fb_attachment->dmabuf ||
 		!mfd->fb_attachment->dmabuf->ops)) {
-		dma_buf_unmap_attachment(mfd->fb_attachment, mfd->fb_table,
-				DMA_BIDIRECTIONAL);
+		if (mfd->fb_table)
+			dma_buf_unmap_attachment(mfd->fb_attachment,
+					mfd->fb_table, DMA_BIDIRECTIONAL);
+		mfd->fb_table = NULL;
 		dma_buf_detach(mfd->fbmem_buf, mfd->fb_attachment);
 		dma_buf_put(mfd->fbmem_buf);
 		mfd->fbmem_buf = NULL;
@@ -2510,12 +2512,24 @@ int mdss_fb_alloc_fb_ion_memory(struct msm_fb_data_type *mfd, size_t fb_size)
 			goto err_put;
 		}
 
-		mfd->fb_table = dma_buf_map_attachment(mfd->fb_attachment,
-				DMA_BIDIRECTIONAL);
-		if (IS_ERR(mfd->fb_table)) {
-			rc = PTR_ERR(mfd->fb_table);
-			pr_err("fb table failure\n");
-			goto err_detach;
+		/*
+		 * 4.4 only duplicated the sg table here. 4.14 ION maps it for
+		 * the device right away, which goes through swiotlb and fails
+		 * with -ENOMEM while the MDP SMMU is not attached yet (before
+		 * the first commit ends the splash handoff). Map it once the
+		 * SMMU is attached, in mdss_mdp_overlay_fb_pipe().
+		 */
+		if (mdss_res->mdss_util->iommu_attached()) {
+			mfd->fb_table = dma_buf_map_attachment(mfd->fb_attachment,
+					DMA_BIDIRECTIONAL);
+			if (IS_ERR(mfd->fb_table)) {
+				rc = PTR_ERR(mfd->fb_table);
+				mfd->fb_table = NULL;
+				pr_err("fb table failure\n");
+				goto err_detach;
+			}
+		} else {
+			mfd->fb_table = NULL;
 		}
 	} else {
 		pr_err("No IOMMU Domain\n");
@@ -2540,7 +2554,8 @@ int mdss_fb_alloc_fb_ion_memory(struct msm_fb_data_type *mfd, size_t fb_size)
 	return rc;
 
 err_unmap:
-	dma_buf_unmap_attachment(mfd->fb_attachment, mfd->fb_table,
+	if (mfd->fb_table)
+		dma_buf_unmap_attachment(mfd->fb_attachment, mfd->fb_table,
 					DMA_BIDIRECTIONAL);
 err_detach:
 	dma_buf_detach(mfd->fbmem_buf, mfd->fb_attachment);
@@ -2596,6 +2611,20 @@ static int mdss_fb_fbmem_ion_mmap(struct fb_info *info,
 			pr_err("fb mmap failed!!!!\n");
 			return rc;
 		}
+	}
+
+	if (!mfd->fb_table) {
+		/* table not mapped yet (SMMU not attached): let ION map it */
+		if (mfd->fb_attachment && mfd->fbmem_buf) {
+			rc = dma_buf_mmap(mfd->fbmem_buf, vma, vma->vm_pgoff);
+			if (rc) {
+				pr_err("dma_buf_mmap failed: %d\n", rc);
+				mdss_fb_free_fb_ion_memory(mfd);
+			}
+			return rc;
+		}
+		pr_err("no fb table\n");
+		return -EINVAL;
 	}
 
 	table = mfd->fb_table;
