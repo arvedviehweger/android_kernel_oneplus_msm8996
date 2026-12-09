@@ -1356,14 +1356,15 @@
 };
 
 /*
- * PMI8994 BCL: bcl_peripheral_legacy.c is written for the PMI8998 and
- * writes BCL_LMH_CFG (0xA3) and BCL_CFG (0x6A) on every probe. The 4.4
- * OnePlus kernel writes those two registers only on the PMI8998, never on
- * the PMI8994. Keep the block untouched until there is a port of the 4.4
- * PMI8994 path. BCL guards against brownouts, not against damage.
+ * PMI8994 BCL: the 4.4 driver (drivers/power/supply/qcom/bcl_peripheral.c,
+ * CONFIG_MSM_BCL_PERIPHERAL_CTL_44) is used instead of the PMI8998-oriented
+ * thermal-zone driver bcl_peripheral_legacy.c. On the PMI8994 it writes only
+ * BCL_MONITOR_EN at probe (never BCL_LMH_CFG 0xA3 / BCL_CFG 0x6A), as on 4.4.
+ * It provides msm_bcl_read(BCL_PARAM_CURRENT) for the flash current
+ * calculation in qpnp-smbcharger. The node is unchanged from pmi8994.dtsi.
  */
 &bcl_sensor {
-	status = "disabled";
+	status = "okay";
 };
 
 /*
@@ -1687,9 +1688,12 @@
  */
 /*
  * The CCI (camera sensors/actuator/OIS/EEPROM) is enabled again after the
- * 4.4 parity check (docs/notes/camera-414.md in the port repo). The flash
- * and the PMI8994 flash/torch LEDs stay off.
+ * 4.4 parity check (docs/notes/camera-414.md in the port repo). The PMI8994
+ * flash/torch LEDs are enabled again as on 4.4: the node is line-identical to
+ * 15801/msm8996-mtp.dtsi (flash 507/507 mA, torch 48/48 mA, switch 507 mA)
+ * and qpnp-smbcharger can calculate the safe maximum flash current again
+ * (BCL Ibat via msm_bcl_read).
  */
 &flash_led {
-	status = "disabled";
+	status = "okay";
 };

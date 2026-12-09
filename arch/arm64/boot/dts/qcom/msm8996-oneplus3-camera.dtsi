@@ -505,7 +505,7 @@
 	};
 };
 
-/* STAGE 3B ONLY: camera flash off (redefined above, so disable it here) */
+/* camera flash on again, as on 4.4 (torch/flash via the PMI8994 flash_led) */
 &led_flash0 {
-	status = "disabled";
+	status = "okay";
 };
