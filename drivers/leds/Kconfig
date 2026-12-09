@@ -435,6 +435,16 @@ config LEDS_QPNP_FLASH_V2
           several independent channels.  It also supports various over current
           and over temperature mitigation features.
 
+config LEDS_QPNP_MPP
+	tristate "Support for QPNP PMIC MPP current sink LEDs"
+	depends on LEDS_CLASS && MFD_SPMI_PMIC
+	help
+	  This driver supports an LED connected to a multi-purpose pin (MPP)
+	  of a Qualcomm Technologies, Inc. QPNP PMIC that is used as a
+	  constant current sink (5 mA - 40 mA in steps of 5 mA), such as the
+	  capacitive key backlight of the OnePlus 3 and 3T on PMI8994 MPP4.
+	  Only the manual mode is supported.
+
 config LEDS_QPNP_HAPTICS
 	tristate "Haptics support for QPNP PMIC"
 	depends on LEDS_CLASS && MFD_SPMI_PMIC

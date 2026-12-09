@@ -602,7 +602,34 @@
  * qcom,rgb-sync and the duty-pct tables has no equivalent there.
  */
 
-/* The capacitive key backlight on PMI8994 MPP4 used leds-qpnp too */
+/*
+ * The capacitive key backlight is a current sink on PMI8994 MPP4, driven by
+ * leds-qpnp on 4.4 (15801/msm8996-mtp.dtsi qcom,leds@a300, same values;
+ * qcom,max-current is the 4.4 limit, the sink starts at 5 mA). The small
+ * leds-qpnp-mpp driver ports only that manual-mode path. The Lineage light
+ * HAL writes /sys/class/leds/button-backlight/brightness.
+ */
+&spmi_bus {
+	qcom,pmi8994@2 {
+		qcom,leds@a300 {
+			compatible = "qcom,leds-qpnp-mpp";
+			reg = <0xa300 0x100>;
+
+			qcom,led_mpp_4 {
+				label = "mpp";
+				linux,name = "button-backlight";
+				linux,default-trigger = "none";
+				qcom,default-state = "off";
+				qcom,max-current = <40>;
+				qcom,current-setting = <5>;
+				qcom,id = <6>;
+				qcom,mode = "manual";
+				qcom,source-sel = <1>;
+				qcom,mode-ctrl = <0x60>;
+			};
+		};
+	};
+};
 
 /*
  * 4.4 starts the RGB channels off (qcom,default-state = "off"). With
