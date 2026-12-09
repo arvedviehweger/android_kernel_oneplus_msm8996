@@ -147,18 +147,70 @@ static void msm_camera_legacy_entity_desc(struct media_device *mdev,
 }
 #endif
 
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+static bool msm_camera_legacy_mdev(struct media_device *mdev)
+{
+	return !strcmp(mdev->model, "msm_config") ||
+	       !strcmp(mdev->model, "msm_camera");
+}
+
+/*
+ * 4.4 numbered the entities of a media device 1..N and the blobs walk them
+ * with id = 1, 2, 3, ... (without MEDIA_ENT_ID_FLAG_NEXT), stopping at the
+ * first error. Since 4.5 the entity id comes from one counter that is shared
+ * with pads, links and interfaces, so the ids have gaps (each /dev/v4l-subdev
+ * interface uses one) and the blobs see only the first entity. Hand out the
+ * position in the entity list as id for the msm camera media devices.
+ */
+static struct media_entity *msm_camera_legacy_find_entity(
+	struct media_device *mdev, u32 id, u32 *ord)
+{
+	struct media_entity *entity;
+	bool next = id & MEDIA_ENT_ID_FLAG_NEXT;
+	u32 want = id & ~MEDIA_ENT_ID_FLAG_NEXT;
+	u32 n = 0;
+
+	if (next)
+		want++;
+	if (!want)
+		return NULL;
+
+	media_device_for_each_entity(entity, mdev) {
+		if (++n == want) {
+			*ord = n;
+			return entity;
+		}
+	}
+
+	return NULL;
+}
+#endif
+
 static long media_device_enum_entities(struct media_device *mdev, void *arg)
 {
 	struct media_entity_desc *entd = arg;
 	struct media_entity *ent;
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	u32 ord = 0;
+	bool legacy = msm_camera_legacy_mdev(mdev);
 
+	if (legacy)
+		ent = msm_camera_legacy_find_entity(mdev, entd->id, &ord);
+	else
+		ent = find_entity(mdev, entd->id);
+#else
 	ent = find_entity(mdev, entd->id);
+#endif
 	if (ent == NULL)
 		return -EINVAL;
 
 	memset(entd, 0, sizeof(*entd));
 
 	entd->id = media_entity_id(ent);
+#ifdef CONFIG_MACH_ONEPLUS_MSM8996
+	if (legacy)
+		entd->id = ord;
+#endif
 	if (ent->name)
 		strlcpy(entd->name, ent->name, sizeof(entd->name));
 	entd->type = ent->function;
