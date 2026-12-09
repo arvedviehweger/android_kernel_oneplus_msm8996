@@ -15,3 +15,5 @@ obj-$(CONFIG_SMB1390_CHARGE_PUMP)	+= smb1390-charger.o pmic-voter.o
 obj-$(CONFIG_SMB1390_CHARGE_PUMP_PSY)	+= smb1390-charger-psy.o pmic-voter.o
 obj-$(CONFIG_FG_BQ27541)	+= bq27541_fuelgauger.o
 obj-$(CONFIG_ONEPLUS_FASTCHG)	+= oneplus_fastcg.o op_dash_adapter.o
+obj-$(CONFIG_MSM_BCL_CTL)	+= msm_bcl.o
+obj-$(CONFIG_MSM_BCL_PERIPHERAL_CTL_44) += bcl_peripheral.o

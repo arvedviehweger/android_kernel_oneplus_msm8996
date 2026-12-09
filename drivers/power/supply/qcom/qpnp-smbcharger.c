@@ -26,6 +26,7 @@
 #include <linux/of_irq.h>
 #include <linux/bitops.h>
 #include <linux/regulator/consumer.h>
+#include <linux/msm_bcl.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/of_regulator.h>
 #include <linux/regulator/machine.h>
@@ -3045,16 +3046,12 @@ static int smbchg_calc_max_flash_current(struct smbchg_chip *chip)
 		return 0;
 	}
 
-	pr_err("FIXME: BCL read is not implemented. Cannot calculate the "
-		"safe maximum flash current. ## IMPLEMENT ME ASAP ##\n");
-	return -EINVAL;
-/*
 	rc = msm_bcl_read(BCL_PARAM_CURRENT, &ibat_now);
 	if (rc) {
 		pr_smb(PR_STATUS, "BCL current read failed: %d\n", rc);
 		return 0;
 	}
-*/
+
 	rbatt_uohm = esr_uohm + chip->rpara_uohm + chip->rslow_uohm;
 	/*
 	 * Calculate the maximum current that can pulled out of the battery

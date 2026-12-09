@@ -178,4 +178,23 @@ config ONEPLUS_FASTCHG
 	  Say Y here to enable the OnePlus Dash charging driver. It talks to
 	  the Dash MCU and switches the USB data lines.
 
+config MSM_BCL_CTL
+	bool "BCL Framework driver"
+	help
+	  Say Y here to enable this BCL Framework driver. This driver provides
+	  interface, which can be used by the BCL h/w drivers to implement the
+	  basic functionalities. This framework abstracts the underlying
+	  hardware for the top level modules.
+
+config MSM_BCL_PERIPHERAL_CTL_44
+	bool "BCL driver to control the PMIC BCL peripheral (4.4 framework version)"
+	depends on SPMI
+	depends on MSM_BCL_CTL
+	help
+	  The 4.4 BCL PMIC peripheral driver, registering with the BCL
+	  framework (msm_bcl_read) as used by qpnp-smbcharger for the flash
+	  current calculation. Named differently from MSM_BCL_PERIPHERAL_CTL
+	  of drivers/thermal/qcom, which is the thermal-zone based 4.14 driver
+	  and must be disabled when this one is used.
+
 endmenu
