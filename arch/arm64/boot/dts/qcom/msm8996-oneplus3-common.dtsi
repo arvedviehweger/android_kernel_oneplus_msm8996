@@ -1685,10 +1685,11 @@
  * node matches 4.4 (15801/msm8996-mtp.dtsi) and its driver keeps the MTP
  * guard, so it is enabled again: the sound card needs it as a codec.
  */
-&cci {
-	status = "disabled";
-};
-
+/*
+ * The CCI (camera sensors/actuator/OIS/EEPROM) is enabled again after the
+ * 4.4 parity check (docs/notes/camera-414.md in the port repo). The flash
+ * and the PMI8994 flash/torch LEDs stay off.
+ */
 &flash_led {
 	status = "disabled";
 };
