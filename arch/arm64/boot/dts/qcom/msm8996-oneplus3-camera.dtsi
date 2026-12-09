@@ -494,6 +494,17 @@
 	};
 };
 
+/*
+ * The 4.4 tree binds the JPEG DMA core to the msm_jpeg (jpeg_10) driver as
+ * /dev/jpeg3, which is what the OnePlus blobs open. Sony's "qcom,jpegdma"
+ * would bind the V4L2 mem2mem jpeg_dma driver instead.
+ */
+&soc {
+	qcom,jpeg@aa0000 {
+		compatible = "qcom,jpeg_dma";
+	};
+};
+
 /* STAGE 3B ONLY: camera flash off (redefined above, so disable it here) */
 &led_flash0 {
 	status = "disabled";

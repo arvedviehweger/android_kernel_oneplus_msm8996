@@ -32,6 +32,7 @@
 #include <media/media-device.h>
 #include <media/media-devnode.h>
 #include <media/media-entity.h>
+#include <media/v4l2-subdev.h>
 
 #ifdef CONFIG_MEDIA_CONTROLLER
 
@@ -129,6 +130,16 @@ static void msm_camera_legacy_entity_desc(struct media_device *mdev,
 			id = 13;
 		entd->type = MEDIA_ENT_F_OLD_SUBDEV_BASE; /* MEDIA_ENT_T_V4L2_SUBDEV */
 		entd->group_id = id;
+		/*
+		 * 4.4 msm_cpp.c and msm_vpe.c store the /dev/v4l-subdevN number in
+		 * entity.revision, which the blobs read back. 4.14 entities have
+		 * no revision field.
+		 */
+		if ((ent->function == MEDIA_ENT_F_OLD_BASE + 0xF00 + 9 ||
+		     ent->function == MEDIA_ENT_F_OLD_BASE + 0xF00 + 5) &&
+		    media_entity_to_v4l2_subdev(ent)->devnode)
+			entd->revision =
+				media_entity_to_v4l2_subdev(ent)->devnode->num;
 	} else if (ent->function == MEDIA_ENT_F_IO_V4L) {
 		entd->type = MEDIA_ENT_F_IO_V4L; /* MEDIA_ENT_T_DEVNODE_V4L */
 		entd->group_id = MSM_CAMERA_LEGACY_VNODE_GROUP_ID;
