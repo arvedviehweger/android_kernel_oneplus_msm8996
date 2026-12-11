@@ -14,6 +14,7 @@ static u64 accumulate(u64 sum, u64 data)
 	return tmp + (tmp >> 64);
 }
 
+#if 0 /* TEST: use generic do_csum */
 unsigned int do_csum(const unsigned char *buff, int len)
 {
 	unsigned int offset, shift, sum;
@@ -124,6 +125,8 @@ unsigned int do_csum(const unsigned char *buff, int len)
 
 	return sum >> 16;
 }
+
+#endif
 
 __sum16 csum_ipv6_magic(const struct in6_addr *saddr,
 			const struct in6_addr *daddr,
