@@ -389,10 +389,14 @@ int sde_mdp_pipe_queue_data(struct sde_mdp_pipe *pipe,
 		bool is_realtime = !(pipe->mixer_left->rotator_mode);
 
 		sde_mdp_qos_vbif_remapper_setup(mdata, pipe, is_realtime);
-
-		if (mdata->vbif_nrt_io.base)
-			sde_mdp_pipe_nrt_vbif_setup(mdata, pipe);
 	}
+
+	/*
+	 * The RT/NRT client select is a shared MDP register that other code
+	 * can reset (mdss_hw_init), so set it for every queued rotation.
+	 */
+	if (mdata->vbif_nrt_io.base)
+		sde_mdp_pipe_nrt_vbif_setup(mdata, pipe);
 
 	if (params_changed) {
 		pipe->params_changed = 0;

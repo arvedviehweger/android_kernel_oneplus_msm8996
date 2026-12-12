@@ -119,8 +119,13 @@
 		clock-names = "iface_clk", "bus_clk", "core_clk_src",
 				"core_clk", "vsync_clk";
 
-		qcom,mdp-settings = <0x01190 0x00000000>,
-				    <0x012ac 0xc0000ccc>,
+		/*
+		 * 0x01190 is MMSS_MDP_RT_NRT_VBIF_CLIENT_SEL. The SDE rotator sets
+		 * bit 0 for DMA0 (NRT VBIF -> rot smmu). Resetting it here on every
+		 * mdss_hw_init() (idle pc restore) sent the rotator reads to the MDP
+		 * smmu and faulted on the next camera switch.
+		 */
+		qcom,mdp-settings = <0x012ac 0xc0000ccc>,
 				    <0x012b4 0xc0000ccc>,
 				    <0x012bc 0x00cccccc>,
 				    <0x012c4 0x000000cc>,
