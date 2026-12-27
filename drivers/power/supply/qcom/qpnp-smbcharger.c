@@ -6199,6 +6199,10 @@ static int smbchg_usb_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_HEALTH:
 		val->intval = chip->usb_health;
 		break;
+	case POWER_SUPPLY_PROP_USB_OTG:
+		val->intval = extcon_get_state(chip->extcon,
+				EXTCON_USB_HOST) > 0;
+		break;
 	default:
 		return -EINVAL;
 	}
@@ -6244,6 +6248,14 @@ static int smbchg_usb_set_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_ONLINE:
 		chip->usb_online = val->intval;
+		break;
+	case POWER_SUPPLY_PROP_USB_OTG:
+		/* from the type-C port controller: tell the USB controller */
+		extcon_set_state_sync(chip->extcon, EXTCON_USB_HOST,
+				!!val->intval);
+		/* update FG */
+		set_property_on_fg(chip, POWER_SUPPLY_PROP_STATUS,
+				get_prop_batt_status(chip));
 		break;
 	default:
 		return -EINVAL;
