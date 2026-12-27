@@ -191,9 +191,14 @@ static void noc_set_qos_mode(void __iomem *base, uint32_t qos_off,
 		writel_relaxed(((reg_val & (~(NOC_QOS_MODEn_MODE_BMSK))) |
 			(mode & NOC_QOS_MODEn_MODE_BMSK)),
 			NOC_QOS_MODEn_ADDR(base, qos_off, mport, qos_delta));
+		/*
+		 * The write is posted: a barrier alone does not wait until it
+		 * has reached the NoC. Read it back, because the caller turns
+		 * the port's clocks and power domain off next, and a late
+		 * write then ends in a NoC error and a reset by TrustZone.
+		 */
+		readl(NOC_QOS_MODEn_ADDR(base, qos_off, mport, qos_delta));
 	}
-	/* Ensure qos mode is set before exiting */
-	wmb();
 }
 
 static void noc_set_qos_priority(void __iomem *base, uint32_t qos_off,
@@ -215,8 +220,8 @@ static void noc_set_qos_priority(void __iomem *base, uint32_t qos_off,
 	writel_relaxed(((reg_val & (~(NOC_QOS_PRIORITYn_P0_BMSK))) |
 		(priority->p0 & NOC_QOS_PRIORITYn_P0_BMSK)),
 		NOC_QOS_PRIORITYn_ADDR(base, qos_off, mport, qos_delta));
-	/* Ensure qos priority is set before exiting */
-	wmb();
+	/* Read back to ensure that the qos priority has reached the NoC */
+	readl(NOC_QOS_PRIORITYn_ADDR(base, qos_off, mport, qos_delta));
 }
 
 static void msm_bus_noc_set_qos_bw(void __iomem *base, uint32_t qos_off,
@@ -284,10 +289,10 @@ static void msm_bus_noc_set_qos_bw(void __iomem *base, uint32_t qos_off,
 		writel_relaxed((reg_val & (~(NOC_QOS_MODEn_MODE_BMSK)))
 			| (mode & NOC_QOS_MODEn_MODE_BMSK),
 			NOC_QOS_MODEn_ADDR(base, qos_off, mport, qos_delta));
-		/* Ensure that all writes for bandwidth registers have
-		 * completed before returning
+		/* Read back to ensure that all writes for bandwidth registers
+		 * have reached the NoC before returning
 		 */
-		wmb();
+		readl(NOC_QOS_MODEn_ADDR(base, qos_off, mport, qos_delta));
 	}
 }
 
