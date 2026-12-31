@@ -304,6 +304,19 @@ static u32 sde_rotator_translate_flags(u32 input)
 	return output;
 }
 
+/*
+ * The rotator shares the MDSS power domain with the display driver. After an
+ * idle power collapse the display driver has to restore the MDSS registers
+ * (mdss_mdp_idle_pc_restore) before the rotator is programmed. Otherwise the
+ * restore runs in the middle of the rotation. Hold the MDP clocks for the whole
+ * rotation, like mdss_mdp_writeback_display() does for mdss_rotator.
+ */
+#ifdef CONFIG_FB_MSM_MDSS
+extern void mdss_mdp_clk_ctrl(int enable);
+#else
+static inline void mdss_mdp_clk_ctrl(int enable) { }
+#endif
+
 static int sde_rotator_config_hw(struct sde_rot_hw_resource *hw,
 	struct sde_rot_entry *entry)
 {
@@ -331,7 +344,12 @@ static int sde_rotator_config_hw(struct sde_rot_hw_resource *hw,
 
 	pipe->params_changed++;
 
+	/* released in wait_for_entry, or in cancel_hw if the kickoff fails */
+	mdss_mdp_clk_ctrl(1);
+
 	ret = sde_mdp_pipe_queue_data(pipe, &entry->src_buf);
+	if (ret)
+		mdss_mdp_clk_ctrl(0);
 	SDEROT_DBG("Config pipe. src{%u,%u,%u,%u}f=%u\n"
 		"dst{%u,%u,%u,%u}f=%u session_id=%u\n",
 		item->src_rect.x, item->src_rect.y,
@@ -346,6 +364,7 @@ static int sde_rotator_config_hw(struct sde_rot_hw_resource *hw,
 static int sde_rotator_cancel_hw(struct sde_rot_hw_resource *hw,
 	struct sde_rot_entry *entry)
 {
+	mdss_mdp_clk_ctrl(0);
 	return 0;
 }
 
@@ -393,6 +412,8 @@ static int sde_rotator_wait_for_entry(struct sde_rot_hw_resource *hw,
 	ctl = mdp_hw->ctl;
 
 	ret = sde_mdp_display_wait4comp(ctl);
+
+	mdss_mdp_clk_ctrl(0);
 
 	return ret;
 }
