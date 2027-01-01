@@ -3897,6 +3897,59 @@ static int __init ufs_guard_win_setup(char *str)
 }
 __setup("ufs_guard_win=", ufs_guard_win_setup);
 
+/*
+ * ufs_guard_os: the same for a recovery that runs on any OnePlus 3/3T. The
+ * window is the partition that holds the first block, and only if the GPT
+ * names it "boot" or "system". No addresses on the command line, because the
+ * layout of LUN 4 is not known to be the same on all models and sizes.
+ */
+static bool ufs_guard_os;
+
+static int __init ufs_guard_os_setup(char *str)
+{
+	if (*str)
+		return 0;
+	ufs_guard_os = true;
+	return 1;
+}
+__setup("ufs_guard_os", ufs_guard_os_setup);
+
+/* pure */
+static bool ufs_guard_os_name(const u8 *name)
+{
+	return !strcmp(name, "boot") || !strcmp(name, "system");
+}
+
+static bool ufs_guard_os_win(struct scsi_cmnd *cmd, u8 lun, u64 lba,
+			     struct ufs_guard_win *w)
+{
+	struct gendisk *disk = cmd->request ? cmd->request->rq_disk : NULL;
+	struct hd_struct *part;
+	char name[PARTITION_META_INFO_VOLNAMELTH];
+	bool ok = false;
+
+	if (!ufs_guard_os || !disk || (lun != 3 && lun != 4) ||
+	    cmd->device->sector_size != 4096 || lba >= get_capacity(disk) >> 3)
+		return false;
+
+	rcu_read_lock();
+	part = disk_map_sector_rcu(disk, lba << 3);
+	if (part->partno && part->info &&
+	    strscpy(name, part->info->volname, sizeof(name)) > 0 &&
+	    ufs_guard_os_name(name)) {
+		u64 start = part->start_sect, size = part_nr_sects_read(part);
+
+		if (size && !(start & 7) && !(size & 7)) {
+			w->lun = lun;
+			w->start = start >> 3;
+			w->end = (start + size) >> 3;
+			ok = true;
+		}
+	}
+	rcu_read_unlock();
+	return ok;
+}
+
 /* pure: is [lba, lba+nblk) completely inside one window of this LUN? */
 static bool ufs_guard_in_win(const struct ufs_guard_win *w, int n, u8 lun,
 			     u64 lba, u64 nblk)
@@ -3963,10 +4016,12 @@ static bool ufs_guard_window_allows(struct scsi_cmnd *cmd, u8 lun)
 {
 	u8 op = cmd->cmnd[0];
 	u8 buf[8 + 16 * UFS_GUARD_UNMAP_DESCS];
+	struct ufs_guard_win os;
 	u64 lba, nblk;
 	u16 plen;
 
-	if (ufs_guard_all_ro || ufs_guard_broken || !ufs_guard_nwins)
+	if (ufs_guard_all_ro || ufs_guard_broken ||
+	    (!ufs_guard_nwins && !ufs_guard_os))
 		return false;
 	if (op == UNMAP) {
 		plen = get_unaligned_be16(cmd->cmnd + 7);
@@ -3974,13 +4029,20 @@ static bool ufs_guard_window_allows(struct scsi_cmnd *cmd, u8 lun)
 			return false;
 		if (scsi_sg_copy_to_buffer(cmd, buf, plen) != plen)
 			return false;
-		return ufs_guard_unmap_in_win(ufs_guard_wins, ufs_guard_nwins,
-					      lun, buf, plen);
+		if (ufs_guard_unmap_in_win(ufs_guard_wins, ufs_guard_nwins,
+					   lun, buf, plen))
+			return true;
+		return plen >= 24 &&
+		       ufs_guard_os_win(cmd, lun, get_unaligned_be64(buf + 8),
+					&os) &&
+		       ufs_guard_unmap_in_win(&os, 1, lun, buf, plen);
 	}
 	if (!ufs_guard_cdb_write_range(cmd->cmnd, &lba, &nblk))
 		return false;
-	return ufs_guard_in_win(ufs_guard_wins, ufs_guard_nwins, lun, lba,
-				nblk);
+	if (ufs_guard_in_win(ufs_guard_wins, ufs_guard_nwins, lun, lba, nblk))
+		return true;
+	return ufs_guard_os_win(cmd, lun, lba, &os) &&
+	       ufs_guard_in_win(&os, 1, lun, lba, nblk);
 }
 
 static bool ufshcd_scsi_write_blocked(struct ufs_hba *hba,
@@ -4067,6 +4129,13 @@ static int __init ufs_guard_selftest(void)
 			bad++;
 		}
 
+	if (!ufs_guard_os_name("boot") || !ufs_guard_os_name("system") ||
+	    ufs_guard_os_name("") || ufs_guard_os_name("bootloader") ||
+	    ufs_guard_os_name("recovery") || ufs_guard_os_name("aboot")) {
+		pr_emerg("ufs_write_guard: self-test partition name FAILED\n");
+		bad++;
+	}
+
 	{
 		/* boot (sde18) and system (sde20) as in sysfs, in 4 KiB blocks */
 		static const struct ufs_guard_win w[] = {
@@ -4137,6 +4206,9 @@ static int __init ufs_guard_selftest(void)
 		pr_info("ufs_write_guard: active, self-test passed (%zu query, %zu SCSI cases), boot LUNs 1/2 + LUN 3/4 read-only (stage 3b)%s\n",
 			ARRAY_SIZE(q), ARRAY_SIZE(c),
 			ufs_guard_all_ro ? ", ALL LUNs read-only (ufs_guard_ro)" : "");
+		if (ufs_guard_os)
+			pr_warn("ufs_write_guard: partitions boot and system on LUN 3/4 writable (ufs_guard_os)%s\n",
+				ufs_guard_all_ro ? ", ignored: ufs_guard_ro" : "");
 		for (i = 0; i < ufs_guard_nwins; i++)
 			pr_warn("ufs_write_guard: WRITE WINDOW LUN %u blocks %llu..%llu (ufs_guard_win)%s\n",
 				ufs_guard_wins[i].lun, ufs_guard_wins[i].start,
