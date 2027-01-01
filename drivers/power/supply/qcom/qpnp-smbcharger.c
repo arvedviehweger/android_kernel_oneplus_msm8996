@@ -6544,6 +6544,10 @@ static int smbchg_usb_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		val->intval = smbchg_get_vusb(chip);
 		break;
+	case POWER_SUPPLY_PROP_USB_OTG:
+		val->intval = extcon_get_cable_state_(chip->extcon,
+				EXTCON_USB_HOST) > 0;
+		break;
 	default:
 		return -EINVAL;
 	}
@@ -6563,6 +6567,15 @@ static int smbchg_usb_set_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 	case POWER_SUPPLY_PROP_SDP_CURRENT_MAX:
 		smbchg_set_sdp_current(chip, val->intval);
+		break;
+	case POWER_SUPPLY_PROP_USB_OTG:
+		/* from the type-C port controller: tell the USB controller */
+		extcon_set_cable_state_(chip->extcon, EXTCON_USB_HOST,
+				!!val->intval);
+		/* update FG */
+		set_property_on_fg(chip, POWER_SUPPLY_PROP_STATUS,
+				get_prop_batt_status(chip));
+		break;
 	default:
 		return -EINVAL;
 	}
