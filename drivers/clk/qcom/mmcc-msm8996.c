@@ -85,7 +85,8 @@ static DEFINE_VDD_REGULATORS(vdd_gfx, VDD_GFX_MAX, 1, vdd_gfx_corner);
 static DEFINE_VDD_REGULATORS(vdd_gpu_mx, VDD_MX_MAX, 1, vdd_gpu_mx_corner);
 
 /*
- * msm8996pro (821): 4.4 votes vdd_gfx as [gfx_corner, vdd_mx] together
+ * msm8996 v3 (820, up to 624 MHz) and pro (821): 4.4 votes vdd_gfx as
+ * [gfx_corner, vdd_mx] together
  * (msm8996pro.dtsi qcom,gfxfreq-speedbin0, use_max_uV):
  *   133 MHz 2/4, 214 MHz 3/4, 315 MHz 4/4, 401.8 MHz 5/5, 510 MHz 6/5,
  *   560 MHz 7/7, 624 MHz 8/7, 652.8 MHz 9/7
@@ -3631,10 +3632,48 @@ int gpu_clk_notifier_cb(struct notifier_block *nb, unsigned long evt,
 	return notifier_from_errno(ret);
 }
 
-static int gpucc_msm8996_set_vdd_class(int gpuver)
+/*
+ * 4.4 parity: msm8996 v3 (820) and msm8996pro (821) both run gfx3d_clk_src_v2:
+ * mmpll9/2 from 624 MHz on, mmpll2/mmpll8 ping-pong below, no mmpll0, and
+ * vdd_gfx voted together with vdd_mx. The corners are the same up to 624 MHz
+ * (qcom,gfxfreq-speedbin0 in msm8996-v3.dtsi and msm8996pro.dtsi).
+ */
+static void gpucc_msm8996_set_v3_pro_plan(unsigned long max_rate)
 {
 	struct clk_init_data *clk_data = &gfx3d_clk_src_init_data;
 	unsigned long *mx_rate_max;
+
+	clk_data->rate_max[VDD_GFX_LOW_SVS] = GFX3D_V3_MIN_SVS_FREQ;
+	clk_data->rate_max[VDD_GFX_SVS_MINUS] = 214000000;
+	clk_data->rate_max[VDD_GFX_SVS] = 315000000;
+	clk_data->rate_max[VDD_GFX_SVS_PLUS] = 401800000;
+	clk_data->rate_max[VDD_GFX_NOMINAL] = 510000000;
+	clk_data->rate_max[VDD_GFX_TURBO] = 560000000;
+	clk_data->rate_max[VDD_GFX_TURBO_L1] = 624000000;
+	clk_data->ops = &clk_gfx3d_pingpong_ops;
+	clk_data->vdd_class = &vdd_gfx_pro;
+
+	/*
+	 * 4.4 qcom,gfxfreq-mx-speedbin0: MX corner 4 up to 315 MHz, 5 up to
+	 * 510 MHz, 7 above. The generic map votes TURBO_L1 for 624 MHz and
+	 * has no 652.8 MHz entry, which made those rate changes fail (-22).
+	 */
+	mx_rate_max = gpu_gx_gfx3d_clk.clkr.hw.init->rate_max;
+	memset(mx_rate_max, 0, sizeof(unsigned long) * VDD_MX_MAX);
+	mx_rate_max[VDD_MX_SVS] = 315000000;
+	mx_rate_max[VDD_MX_SVS_PLUS] = 510000000;
+	mx_rate_max[VDD_MX_TURBO] = max_rate;
+	/*
+	 * cur_level == num_levels means "no vote yet" and makes the first
+	 * vote enable the regulator (4.4 of_get_fmax_vdd_class sets both).
+	 */
+	vdd_gpu_mx.num_levels = VDD_MX_TURBO + 1;
+	vdd_gpu_mx.cur_level = vdd_gpu_mx.num_levels;
+}
+
+static int gpucc_msm8996_set_vdd_class(int gpuver)
+{
+	struct clk_init_data *clk_data = &gfx3d_clk_src_init_data;
 	int ret = 0;
 
 	/* Ensure first entry is initialized to zero */
@@ -3668,46 +3707,20 @@ static int gpucc_msm8996_set_vdd_class(int gpuver)
 		break;
 	case GPUCC_MSM8996_PRO:
 		pr_debug("Setting MSM8996PRO GPU DVFS boundaries\n");
-		clk_data->rate_max[VDD_GFX_LOW_SVS] = GFX3D_V3_MIN_SVS_FREQ;
-		clk_data->rate_max[VDD_GFX_SVS_MINUS] = 214000000;
-		clk_data->rate_max[VDD_GFX_SVS] = 315000000;
-		clk_data->rate_max[VDD_GFX_SVS_PLUS] = 401800000;
-		clk_data->rate_max[VDD_GFX_NOMINAL] = 510000000;
-		clk_data->rate_max[VDD_GFX_TURBO] = 560000000;
-		clk_data->rate_max[VDD_GFX_TURBO_L1] = 624000000;
+		gpucc_msm8996_set_v3_pro_plan(652800000);
 		clk_data->rate_max[VDD_GFX_SUPER_TURBO] = 652800000;
-		vdd_gpu_mx.num_levels = VDD_MX_TURBO + 1;
-		/*
-		 * 4.4 qcom,gfxfreq-mx-speedbin0 (msm8996pro.dtsi): MX corner 4
-		 * up to 315 MHz, 5 up to 510 MHz, 7 for 560/624/652.8 MHz.
-		 * The generic map votes TURBO_L1 for 624 MHz and has no
-		 * 652.8 MHz entry, which made the 652.8 MHz set fail (-22).
-		 */
-		mx_rate_max = gpu_gx_gfx3d_clk.clkr.hw.init->rate_max;
-		memset(mx_rate_max, 0, sizeof(unsigned long) * VDD_MX_MAX);
-		mx_rate_max[VDD_MX_SVS] = 315000000;
-		mx_rate_max[VDD_MX_SVS_PLUS] = 510000000;
-		mx_rate_max[VDD_MX_TURBO] = 652800000;
-		/*
-		 * 4.4 parity (gfx3d_clk_src_v2): mmpll9/2 for 624/652.8 MHz,
-		 * mmpll2/mmpll8 ping-pong below, no mmpll0, vdd_gfx voted
-		 * together with vdd_mx, and no RPM GPU message (4.4 sends it
-		 * for gpucc-8996-v3 only).
-		 */
-		clk_data->ops = &clk_gfx3d_pingpong_ops;
-		clk_data->vdd_class = &vdd_gfx_pro;
 		break;
 	case GPUCC_MSM8996_V3:
 		pr_debug("Setting MSM8996v3 GPU DVFS boundaries\n");
-		clk_data->rate_max[VDD_GFX_LOW_SVS] = GFX3D_V3_MIN_SVS_FREQ;
-		clk_data->rate_max[VDD_GFX_SVS_MINUS] = 214000000;
-		clk_data->rate_max[VDD_GFX_SVS] = 315000000;
-		clk_data->rate_max[VDD_GFX_SVS_PLUS] = 401800000;
-		clk_data->rate_max[VDD_GFX_NOMINAL] = 510000000;
-		clk_data->rate_max[VDD_GFX_TURBO] = 560000000;
-		clk_data->rate_max[VDD_GFX_TURBO_L1] = 624000000;
-		vdd_gfx.num_levels = VDD_GFX_TURBO_L1 + 1;
-		vdd_gpu_mx.num_levels = VDD_MX_TURBO + 1;
+		gpucc_msm8996_set_v3_pro_plan(624000000);
+		/*
+		 * The v3 gfx_corner regulator ends at corner 8 (624 MHz), the
+		 * handoff vote must not ask for the 821 corner 9.
+		 */
+		clk_data->num_rate_max = VDD_GFX_TURBO_L1 + 1;
+		vdd_gfx_pro.num_levels = VDD_GFX_TURBO_L1 + 1;
+		vdd_gfx_pro.cur_level = vdd_gfx_pro.num_levels;
+		/* 4.4 gpu_pre_set_rate(): RPM GPU message for v3 only */
 		gfx3d_clk_src.clk_nb.notifier_call = gpu_clk_notifier_cb;
 		break;
 	default:
@@ -3771,6 +3784,7 @@ static int gpucc_msm8996_probe(struct platform_device *pdev)
 	struct regmap *regmap;
 	const struct of_device_id *id;
 	int gpu_version;
+	bool v3_or_pro;
 	int ret = 0;
 
 	id = of_match_node(gpucc_msm8996_match_table, dev->of_node);
@@ -3778,6 +3792,8 @@ static int gpucc_msm8996_probe(struct platform_device *pdev)
 		return -ENODEV;
 
 	gpu_version = (uintptr_t)id->data;
+	v3_or_pro = gpu_version == GPUCC_MSM8996_V3 ||
+		    gpu_version == GPUCC_MSM8996_PRO;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	base = devm_ioremap(dev, res->start, resource_size(res));
@@ -3812,7 +3828,7 @@ static int gpucc_msm8996_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	if (gpu_version == GPUCC_MSM8996_PRO) {
+	if (v3_or_pro) {
 		vdd_gfx_pro.regulator[0] = vdd_gfx.regulator[0];
 		vdd_gfx_pro.regulator[1] = vdd_gpu_mx.regulator[0];
 		gpucc_msm8996_add_gpu_opp(dev, &vdd_gfx_pro);
@@ -3829,12 +3845,12 @@ static int gpucc_msm8996_probe(struct platform_device *pdev)
 					    &gfx3d_clk_src.clk_nb);
 
 	/*
-	 * msm8996pro: mmpll2 is one of the two ping-pong PLLs, holding it on
+	 * v3 and pro: mmpll2 is one of the two ping-pong PLLs, holding it on
 	 * would let a rate change reprogram it under a running RCG (run 7:
 	 * the RCG hung switching to a PLL that was off). The GFX3D rate is
 	 * capped by its vdd_gfx_pro table (652.8 MHz, SUPER_TURBO).
 	 */
-	if (gpu_version != GPUCC_MSM8996_PRO)
+	if (!v3_or_pro)
 		clk_prepare_enable(mmpll2.clkr.hw.clk);
 
 	dev_info(&pdev->dev, "Registered GPUCC clocks.\n");
