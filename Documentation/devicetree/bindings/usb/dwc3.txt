@@ -17,6 +17,8 @@ Optional properties:
 	or "usb3-phy".
  - tx-fifo-resize: determines if the FIFO *has* to be reallocated.
  - snps,usb3_lpm_capable: determines if platform is USB3 LPM capable
+ - snps,usb2-gadget-lpm-disable: indicate if we don't want to enable USB2 HW LPM
+			for gadget mode
  - snps,disable_scramble_quirk: true when SW should disable data scrambling.
 	Only really useful for FPGA builds.
  - snps,has-lpm-erratum: true when DWC3 was configured with LPM Erratum enabled
