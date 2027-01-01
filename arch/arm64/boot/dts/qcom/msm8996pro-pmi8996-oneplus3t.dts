@@ -14,6 +14,7 @@
 #include "msm8996-oneplus3-common.dtsi"
 #include "msm8996-oneplus3-mdss-display.dtsi"
 #include "msm8996-oneplus3-camera.dtsi"
+#include "msm8996-oneplus3-camera-front-15811.dtsi"
 
 / {
 	model = "OnePlus 3T";
