@@ -60,8 +60,12 @@
 #define MAX_LEN 96
 #define NUM_OF_ENCRYPTED_KEY	3
 
-/* Sony production phones have minidump disabled */
-#if defined(CONFIG_ARCH_SONY_LOIRE) || defined(CONFIG_ARCH_SONY_TONE) || \
+/*
+ * Sony production phones have minidump disabled. The msm8996 SBL has no
+ * minidump table either: SMEM item 602 is beyond its 512 items and
+ * qcom_smem_get() would only WARN about it.
+ */
+#if defined(CONFIG_ARCH_MSM8996) || defined(CONFIG_ARCH_SONY_LOIRE) || defined(CONFIG_ARCH_SONY_TONE) || \
     defined(CONFIG_ARCH_SONY_YOSHINO) || defined(CONFIG_ARCH_SONY_NILE) || \
     defined(CONFIG_ARCH_SONY_GANGES) || defined(CONFIG_ARCH_SONY_TAMA) || \
     defined(CONFIG_ARCH_SONY_KUMANO)
