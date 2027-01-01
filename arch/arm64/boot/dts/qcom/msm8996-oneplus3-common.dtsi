@@ -289,6 +289,11 @@
 &usb3 {
 	extcon = <&qpnp_smbcharger>;
 	qcom,check-for-float;
+
+	dwc3@6a00000 {
+		/* The core does not leave L1 to send data, transfers then hang */
+		snps,usb2-gadget-lpm-disable;
+	};
 };
 
 &usb_otg_switch {
