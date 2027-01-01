@@ -10712,6 +10712,19 @@ static int hdd_set_mac_address(struct net_device *dev, void *addr)
 	return ret;
 }
 
+/* Mark an address as used if it is in the interface address table */
+static void wlan_hdd_reserve_intf_addr(hdd_context_t *pHddCtx,
+                                       const tANI_U8 *addr)
+{
+   int i;
+
+   for (i = 0; i < VOS_MAX_CONCURRENCY_PERSONA; i++) {
+      if (!memcmp(addr, &pHddCtx->cfg_ini->intfMacAddr[i].bytes[0],
+                  VOS_MAC_ADDR_SIZE))
+         pHddCtx->cfg_ini->intfAddrMask |= (1 << i);
+   }
+}
+
 tANI_U8* wlan_hdd_get_intf_addr(hdd_context_t* pHddCtx)
 {
    int i;
@@ -17483,6 +17496,13 @@ int hdd_wlan_startup(struct device *dev, v_VOID_t *hif_sc)
              * primary MAC address with the locally administered bit set.
              */
             pHddCtx->p2pDeviceAddress.bytes[0] |= 0x02;
+
+            /* wlan_mac.bin may list this address for another interface.
+             * Don't hand it out again, hdd_open_adapter() would reject it
+             * as a duplicate.
+             */
+            wlan_hdd_reserve_intf_addr(pHddCtx,
+                                       pHddCtx->p2pDeviceAddress.bytes);
          } else {
             uint8_t* p2p_dev_addr = wlan_hdd_get_intf_addr(pHddCtx);
             if (p2p_dev_addr != NULL) {
