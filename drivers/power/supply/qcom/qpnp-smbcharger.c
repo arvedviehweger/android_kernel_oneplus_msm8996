@@ -63,6 +63,8 @@
 #define SOC_DATA_REG_0                0x88D
 #define HEARTBEAT_INTERVAL_MS         6000
 #define NON_STANDARD_CHARGER_CHECK_MS 30000
+/* a slow start can take more than a minute until the USB gadget is up */
+#define NON_STANDARD_CHARGER_BOOT_MS 120000
 #define BATT_REMOVE_TEMP              -400
 #define BATT_TEMP_HYST                20
 #define TEMP_REGION_MAX               9
@@ -9616,6 +9618,10 @@ static void check_allow_switch_dash(struct work_struct *work)
 	if (!charger_present)
 		return;
 
+	/* a host enumerated us, switching would cut off the data lines */
+	if (chip->usb_enum_status)
+		return;
+
 	read_usb_type(chip, &usb_type_name, &usb_supply_type);
 	if ((usb_supply_type == POWER_SUPPLY_TYPE_USB_DCP
 			&& chip->redect_charger_type_done) || chip->non_std_chg_present) {
@@ -9660,11 +9666,20 @@ static void check_non_standard_charger_work(struct work_struct *work)
 	char *usb_type_name = "null";
 	int aicl_limited_current, rc = 0;
 	union power_supply_propval pval = {0,};
+	s64 uptime_ms = ktime_to_ms(ktime_get());
 
 	read_usb_type(chip, &usb_type_name, &usb_supply_type);
 	if ((usb_supply_type == POWER_SUPPLY_TYPE_USB
 			|| usb_supply_type == POWER_SUPPLY_TYPE_USB_CDP)
 			&& !chip->usb_enum_status) {
+		/* no enumeration yet may just mean that we are still booting */
+		if (uptime_ms < NON_STANDARD_CHARGER_BOOT_MS) {
+			schedule_delayed_work(&chip->non_standard_charger_check_work,
+				msecs_to_jiffies(NON_STANDARD_CHARGER_BOOT_MS
+						- uptime_ms));
+			return;
+		}
+
 		smbchg_rerun_aicl(chip);
 		msleep(50);
 		/* override for non-standard charger */
