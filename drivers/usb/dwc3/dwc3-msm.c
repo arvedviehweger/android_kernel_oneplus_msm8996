@@ -2535,6 +2535,16 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool force_power_collapse)
 	usb_phy_set_suspend(mdwc->hs_phy, 1);
 
 	/*
+	 * Without a cable the speed limit of the last connection is over. It can
+	 * be high speed because the init of the SS PHY failed. Keeping it would
+	 * leave the clocks of the SS PHY on, and with them XO, until the next
+	 * connection. 4.4 sets the speed again in the VBUS notifier when the
+	 * cable is removed.
+	 */
+	if (!mdwc->vbus_active && !mdwc->in_host_mode && !mdwc->in_device_mode)
+		dwc->maximum_speed = dwc->max_hw_supp_speed;
+
+	/*
 	 * Synopsys Superspeed PHY does not support ss_phy_irq, so to detect
 	 * any wakeup events in host mode PHY cannot be suspended.
 	 * This Superspeed PHY can be suspended only in the following cases:
