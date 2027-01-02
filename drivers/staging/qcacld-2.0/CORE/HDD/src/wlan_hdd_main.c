@@ -17497,10 +17497,12 @@ int hdd_wlan_startup(struct device *dev, v_VOID_t *hif_sc)
              */
             pHddCtx->p2pDeviceAddress.bytes[0] |= 0x02;
 
-            /* wlan_mac.bin may list this address for another interface.
-             * Don't hand it out again, hdd_open_adapter() would reject it
-             * as a duplicate.
+            /* wlan_mac.bin may list this address, or the one of wlan0, for
+             * another interface. Don't hand them out again,
+             * hdd_open_adapter() would reject them as duplicates.
              */
+            wlan_hdd_reserve_intf_addr(pHddCtx,
+                                       pHddCtx->cfg_ini->intfMacAddr[0].bytes);
             wlan_hdd_reserve_intf_addr(pHddCtx,
                                        pHddCtx->p2pDeviceAddress.bytes);
          } else {
